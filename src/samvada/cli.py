@@ -34,6 +34,7 @@ usage: samvada speak [--wait] [--save DIR] <lang> "<text>" [<lang> "<text>" ...]
                                        --urls: download nothing, print where each file is;
                                        --from DIR: install what you downloaded, no network
        samvada voices verify [<lang>...] | remove <lang>...
+                                       remove: moved aside to voices-backups/<date>, never deleted
        samvada voices pick [<lang>...] [--dir DIR]... [--plain | --table]
                                        listen to each voice file of a language and choose one
                                        (no language: all, ←→ between them); saved in
@@ -94,6 +95,7 @@ VOICES_USAGE = """\
 usage: samvada voices [list]
        samvada voices add <lang>... [--kokoro] [--engine auto|always|never] [--urls | --from DIR]
        samvada voices verify [<lang>...] | remove <lang>...
+                                       remove: moved aside to voices-backups/<date>, never deleted
        samvada voices pick [<lang>...] [--dir DIR]... [--plain | --table]
 
 add     downloads each language's voice pack once (samvada's GitHub release, else Hugging
@@ -615,8 +617,8 @@ def _voices(rest: list[str], voices: dict) -> int:
         return status
     if sub == "remove" and args:
         for lang in args:
-            packs.remove(lang, lock, home)
-            print(f"{lang}: removed from {home}")
+            kept = packs.remove(lang, lock, home)
+            print(f"{lang}: removed from {home}" + (f"; kept in {kept}" if kept else ""))
         return 0
     raise Usage(VOICES_USAGE)
 

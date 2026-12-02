@@ -188,9 +188,13 @@ def test_verify_finds_tampering_and_remove_cleans(env, hub):
     (hub.own / "en_US-lessac-high.onnx").write_bytes(b"M" * 4999 + b"!")
     r = env.run("voices", "verify", "en")
     assert r.returncode == 1 and "differs from voices.lock" in r.stdout
-    env.run("voices", "remove", "en")
+    r = env.run("voices", "remove", "en")
     assert not (hub.own / "en_US-lessac-high.onnx").exists()
     assert "not installed" in env.run("voices").stdout.splitlines()[0]
+    # never deleted: moved aside, beside the voices folder (the owner, 2026-12-02)
+    [kept] = (hub.own.parent / f"{hub.own.name}-backups").iterdir()
+    assert (kept / "en_US-lessac-high.onnx").read_bytes() == b"M" * 4999 + b"!"
+    assert f"kept in {kept}" in r.stdout
 
 
 def test_unknown_language_and_list(env, hub):

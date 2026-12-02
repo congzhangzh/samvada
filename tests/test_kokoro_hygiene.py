@@ -4,7 +4,10 @@ folder; an engine installed with uv comes with its bytecode compiled."""
 from __future__ import annotations
 
 import subprocess
+from collections import namedtuple
 from pathlib import Path
+
+import pytest
 
 from samvada import packs
 
@@ -49,3 +52,39 @@ def test_an_engine_installed_with_uv_has_its_bytecode(tmp_path, monkeypatch):
     assert cmds and cmds[0][:3] == ["/fake/uv", "pip", "install"]
     assert "--compile-bytecode" in cmds[0]
     assert (tmp_path / "kokoro" / ".python").is_file()
+
+
+def test_a_python_too_new_for_onnxruntime_says_how_to_fix_it(tmp_path, monkeypatch):
+    """Seen on Fedora, 2026-12-02: uv picked Python 3.15, which has no onnxruntime wheels."""
+    version = namedtuple("version_info", "major minor micro releaselevel serial")
+    monkeypatch.setattr(packs.sys, "version_info", version(3, 15, 0, "alpha", 8))
+    monkeypatch.setattr(packs.subprocess, "run", lambda *a, **k: pytest.fail("must not install"))
+    with pytest.raises(packs.PackError, match=r"Python 3\.15 has no onnxruntime.*--python 3\.14"):
+        packs.install_engine("kokoro", tmp_path, log=lambda *a: None)
+
+
+def test_pyproject_caps_python_where_the_engines_stop():
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    major, minor = packs.ENGINE_PYTHON_MAX
+    assert f'requires-python = ">=3.11,<{major}.{minor + 1}"' in text
+
+def test_an_engine_replaced_for_another_python_is_kept(tmp_path, monkeypatch):
+    """The owner, 2026-12-02: never delete an engine; the old one moves to engines-backups."""
+    root = tmp_path / "engines"
+    old = root / "kokoro"
+    (old / "kokoro_onnx").mkdir(parents=True)
+    (old / ".python").write_text("3.15\n", encoding="utf-8")
+
+    def run(cmd, *a, **k):
+        Path(cmd[cmd.index("--target") + 1], "kokoro_onnx").mkdir(parents=True)
+        return subprocess.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(packs.shutil, "which", lambda name, *a, **k: "/fake/uv" if name == "uv" else None)
+    monkeypatch.setattr(packs.subprocess, "run", run)
+    said = []
+    packs.install_engine("kokoro", root, log=said.append)
+    assert packs.engine_ok(root / "kokoro")
+    [slot] = (tmp_path / "engines-backups").iterdir()
+    assert (slot / "kokoro" / ".python").read_text(encoding="utf-8") == "3.15\n"
+    assert any(str(slot / "kokoro") in line for line in said)
+    packs.install_engine("kokoro", root, log=said.append)  # already fine: nothing moves
+    assert len(list((tmp_path / "engines-backups").iterdir())) == 1

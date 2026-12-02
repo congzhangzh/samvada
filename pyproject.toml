@@ -2,7 +2,7 @@
 # The import is samvada and the command samvada. A release stamps its version, <YYYYMMDD>.<N>,
 # here and in src/samvada/__init__.py.
 name = "samvada"
-version = "20261120.1"
+version = "20261202.1"
 description = "Samvada: a voice and the habits of a language tutor for AI agents, offline first"
 readme = "README.md"
 authors = [
@@ -10,7 +10,9 @@ authors = [
 ]
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+# <3.15: onnxruntime, which every engine runs on, has no cp315 wheels yet (1.32.0, 2026-12-02);
+# raise it, and ENGINE_PYTHON_MAX in packs.py, once it does
+requires-python = ">=3.11,<3.15"
 keywords = ["tts", "text-to-speech", "offline", "piper", "ai-agent", "language-learning"]
 classifiers = [
     "Development Status :: 3 - Alpha",

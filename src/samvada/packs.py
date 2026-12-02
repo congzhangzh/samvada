@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 import urllib.parse
 import urllib.request
@@ -473,20 +474,44 @@ def verify(lang: str, lock: Lock, home: Path) -> list[str]:
     return problems
 
 
-def remove(lang: str, lock: Lock, home: Path) -> None:
-    """Remove a pack's files; a folder another installed pack still lists is kept."""
+def backups_dir(home: Path) -> Path:
+    """Where Samvada puts what it would otherwise delete: beside the folder, never inside it
+    (voices → voices-backups, engines → engines-backups), so nothing reads it as installed."""
+    return home.with_name(f"{home.name}-backups")
+
+
+def _backup_slot(home: Path) -> Path:
+    """A new dated folder in backups_dir(home): YYYYMMDD-HHMMSS, then -2, -3 within a second."""
+    base = backups_dir(home) / time.strftime("%Y%m%d-%H%M%S")
+    slot, n = base, 1
+    while slot.exists():
+        n += 1
+        slot = base.with_name(f"{base.name}-{n}")
+    return slot
+
+
+def _move_aside(target: Path, to: Path) -> None:
+    to.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(target), str(to))  # a rename on one file system; a copy then delete across
+
+
+def remove(lang: str, lock: Lock, home: Path) -> Path | None:
+    """Take a pack out of `home`, never deleting it (the owner, 2026-12-02): its files move to a
+    dated folder in backups_dir(home), laid out as in `home` (to undo: move them back and run
+    `voices add <lang>`). A folder another installed pack still lists stays. Returns the backup
+    folder, or None when there was nothing to move."""
     marks = _marks(home)
     others = {d for l, m in marks.items() if l != lang for d in m}
+    slot = None
     for f in lock.pack(lang):
-        if f.dest in others:
-            continue
         target = home / f.dest
-        if target.is_dir():
-            shutil.rmtree(target)
-        else:
-            target.unlink(missing_ok=True)
+        if f.dest in others or not (target.exists() or target.is_symlink()):
+            continue
+        slot = slot or _backup_slot(home)
+        _move_aside(target, slot / f.dest)
     marks.pop(lang, None)
     _save_marks(home, marks)
+    return slot
 
 
 # -- engines -------------------------------------------------------------------------------
@@ -500,6 +525,9 @@ def engine_ok(d: Path) -> bool:
         return False
 
 
+ENGINE_PYTHON_MAX = (3, 14)  # onnxruntime has no wheels for a newer Python yet (pyproject.toml)
+
+
 def install_engine(engine: str, root: Path, log=print) -> Path:
     """Install an engine's pinned requirements into root/<engine> (pip --target), for the
     Python that runs Samvada. Engines live in separate folders: piper-tts and piper-plus both
@@ -507,6 +535,11 @@ def install_engine(engine: str, root: Path, log=print) -> Path:
     d = root / engine
     if engine_ok(d):
         return d
+    if sys.version_info[:2] > ENGINE_PYTHON_MAX:
+        newest = ".".join(map(str, ENGINE_PYTHON_MAX))
+        raise PackError(f"engine {engine}: Python {sys.version_info.major}.{sys.version_info.minor}"
+                        f" has no onnxruntime yet; run Samvada on Python {newest} or older:"
+                        f" uv tool install --reinstall --python {newest} samvada")
     reqs = root / f".{engine}.txt"
     root.mkdir(parents=True, exist_ok=True)
     reqs.write_text(engine_requirements(engine), encoding="utf-8")
@@ -528,7 +561,10 @@ def install_engine(engine: str, root: Path, log=print) -> Path:
         shutil.rmtree(staging, ignore_errors=True)
         raise PackError(f"engine {engine}: install failed (needs uv, or pip in this Python)")
     (staging / ".python").write_text(f"{sys.version_info.major}.{sys.version_info.minor}\n", encoding="utf-8")
-    shutil.rmtree(d, ignore_errors=True)
+    if d.exists():  # made for another Python, or broken: kept, never deleted (the owner, 2026-12-02)
+        old = _backup_slot(root) / engine
+        _move_aside(d, old)
+        log(f"  engine {engine}: the old one is kept in {old}")
     staging.replace(d)
     return d
 

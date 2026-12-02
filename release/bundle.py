@@ -238,7 +238,9 @@ def build(version: str, langs: list[str], out: Path, work: Path, cache: Path,
         with tarfile.open(tmp, "w:gz", compresslevel=6) as tar:
             tar.add(stage, arcname=name)
     tmp.replace(archive)
-    (out / f"{archive.name}.sha256").write_text(f"{sha256(archive)}  {archive.name}\n", encoding="utf-8")
+    # LF on every system: macOS shasum reads a CR into the file name ("No such file")
+    (out / f"{archive.name}.sha256").write_text(f"{sha256(archive)}  {archive.name}\n", encoding="utf-8",
+                                                newline="\n")
     print(f"bundle: {archive} ({archive.stat().st_size / 1e6:.0f} MB packed, "
           f"{info['size_bytes'] / 1e6:.0f} MB unpacked) in {time.time() - t0:.0f}s")
     return archive
