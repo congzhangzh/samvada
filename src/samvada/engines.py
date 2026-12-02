@@ -20,7 +20,7 @@ from importlib import resources
 from pathlib import Path
 
 from . import paths
-from .packs import engine_ok
+from .packs import engine_interpreter, engine_ok
 
 TIMEOUT = 180  # seconds for one clip
 
@@ -337,15 +337,26 @@ def has_pack(voice: Voice, dirs: list[Path]) -> bool:
     return voice_home(voice, dirs) is not None
 
 
+def _engine_path(d: Path, python: str, env: Mapping[str, str]) -> str:
+    """PYTHONPATH for an engine: its folder first; on its own Python (engine_interpreter), also
+    the folder Samvada is imported from, for the runners (samvada.kokoro, samvada.voicevox).
+    Samvada has no dependencies, so nothing else of this Python's comes along."""
+    parts = [str(d)]
+    if python != sys.executable:
+        parts.append(str(Path(__file__).resolve().parent.parent))
+    if env.get("PYTHONPATH"):
+        parts.append(env["PYTHONPATH"])
+    return os.pathsep.join(parts)
+
+
 def _py_engine_cmd(engine: str, env: Mapping[str, str]) -> tuple[list[str], dict] | None:
     """The engine's package from Samvada's engines folder (<engines>/<engine>/), else from
     this Python."""
     package, runner = PY_ENGINES[engine]
     d = paths.engines_dir(env) / engine
     if (d / package).is_dir():
-        pp = env.get("PYTHONPATH")
-        return [sys.executable, "-s", "-m", runner], {
-            "PYTHONPATH": str(d) + (os.pathsep + pp if pp else "")}
+        python = engine_interpreter(d)
+        return [python, "-s", "-m", runner], {"PYTHONPATH": _engine_path(d, python, env)}
     if importlib.util.find_spec(package):
         return [sys.executable, "-m", runner], {}
     return None
@@ -357,16 +368,17 @@ def engine_cmd(engine: str, env: Mapping[str, str] = os.environ) -> tuple[list[s
         return _py_engine_cmd(engine, env)
     d = paths.engines_dir(env) / engine
     if engine_ok(d):
-        pp = env.get("PYTHONPATH")
-        return [sys.executable, "-s", "-m", "piper"], {
-            "PYTHONPATH": str(d) + (os.pathsep + pp if pp else "")}
+        python = engine_interpreter(d)
+        return [python, "-s", "-m", "piper"], {"PYTHONPATH": _engine_path(d, python, env)}
     exe = shutil.which(engine, path=env.get("PATH"))
     return ([exe], {}) if exe else None
 
 
 def engine_where(engine: str, env: Mapping[str, str] = os.environ) -> str:
     if engine in PY_ENGINES:
-        if (paths.engines_dir(env) / engine / PY_ENGINES[engine][0]).is_dir():
+        d = paths.engines_dir(env) / engine
+        # its own Python gone (uv python uninstall): missing, so `voices add` installs it again
+        if (d / PY_ENGINES[engine][0]).is_dir() and (not (d / ".interpreter").exists() or engine_ok(d)):
             return "samvada"
         return "python" if importlib.util.find_spec(PY_ENGINES[engine][0]) else "missing"
     if engine_ok(paths.engines_dir(env) / engine):

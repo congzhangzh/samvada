@@ -516,30 +516,83 @@ def remove(lang: str, lock: Lock, home: Path) -> Path | None:
 
 # -- engines -------------------------------------------------------------------------------
 def engine_ok(d: Path) -> bool:
-    """An engine folder made by install_engine for this Python."""
+    """An engine folder made by install_engine that can run: for this Python, or with its own
+    Python (`.interpreter`, when Samvada's is too new for the engine) still in place."""
     tag = f"{sys.version_info.major}.{sys.version_info.minor}"
     try:
         package = {"kokoro": "kokoro_onnx", "voicevox": "voicevox_core"}.get(d.name, "piper")
-        return (d / ".python").read_text(encoding="utf-8").strip() == tag and (d / package).is_dir()
+        if not (d / package).is_dir():
+            return False
+        if (d / ".interpreter").is_file():
+            return Path((d / ".interpreter").read_text(encoding="utf-8").strip()).is_file()
+        return (d / ".python").read_text(encoding="utf-8").strip() == tag
     except OSError:
         return False
 
 
-ENGINE_PYTHON_MAX = (3, 14)  # onnxruntime has no wheels for a newer Python yet (pyproject.toml)
+def engine_interpreter(d: Path) -> str:
+    """The Python that runs the engine in `d`: its own when install_engine gave it one (and it is
+    still there), else the one running Samvada."""
+    try:
+        own = (d / ".interpreter").read_text(encoding="utf-8").strip()
+    except OSError:
+        return sys.executable
+    return own if own and Path(own).is_file() else sys.executable
+
+
+# The newest Python every engine has wheels for: onnxruntime, which all of them run on, had none
+# for 3.15 (1.32.0, 2026-12-02). A newer Samvada Python gets a uv-managed CPython of this version
+# for its engines (the owner chose this, option B, 2026-12-02); raise it when the wheels exist.
+ENGINE_PYTHON_MAX = (3, 14)
+
+
+def engine_python(log=print) -> str:
+    """The Python to install an engine for: the one running Samvada, unless it is newer than
+    ENGINE_PYTHON_MAX; then uv's own CPython ENGINE_PYTHON_MAX, downloaded once (about 30 MB)
+    and never put on PATH. uv ignores the upper bound of requires-python, so Samvada itself may
+    well run on a Python its engines cannot."""
+    if sys.version_info[:2] <= ENGINE_PYTHON_MAX:
+        return sys.executable
+    want = ".".join(map(str, ENGINE_PYTHON_MAX))
+    have = f"{sys.version_info.major}.{sys.version_info.minor}"
+    uv = shutil.which("uv")
+    if not uv:
+        raise PackError(f"the engines need Python {want} or older (this is {have}), and uv to get it:"
+                        f" install uv, or run Samvada on Python {want}")
+    find = [uv, "python", "find", "--no-project", "--managed-python", want]
+
+    def found() -> str | None:
+        r = subprocess.run(find, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        path = r.stdout.strip()
+        return path if r.returncode == 0 and path and Path(path).is_file() else None
+    path = found()
+    if path is None:
+        log(f"  Python {have} is too new for the engines: getting uv's Python {want} for them")
+        subprocess.run([uv, "python", "install", "--quiet", "--no-bin", want])
+        path = found()
+    if path is None:
+        raise PackError(f"the engines need Python {want} or older (this is {have}); `uv python"
+                        f" install {want}` failed, or run Samvada on Python {want}")
+    return path
+
+
+def _python_tag(python: str) -> str:
+    if python == sys.executable:
+        return f"{sys.version_info.major}.{sys.version_info.minor}"
+    r = subprocess.run([python, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return r.stdout.strip() or "?"
 
 
 def install_engine(engine: str, root: Path, log=print) -> Path:
     """Install an engine's pinned requirements into root/<engine> (pip --target), for the
-    Python that runs Samvada. Engines live in separate folders: piper-tts and piper-plus both
-    install a module called `piper`."""
+    Python that runs Samvada, or for its own Python when that one is too new (engine_python).
+    Engines live in separate folders: piper-tts and piper-plus both install a module called
+    `piper`."""
     d = root / engine
     if engine_ok(d):
         return d
-    if sys.version_info[:2] > ENGINE_PYTHON_MAX:
-        newest = ".".join(map(str, ENGINE_PYTHON_MAX))
-        raise PackError(f"engine {engine}: Python {sys.version_info.major}.{sys.version_info.minor}"
-                        f" has no onnxruntime yet; run Samvada on Python {newest} or older:"
-                        f" uv tool install --reinstall --python {newest} samvada")
+    python = engine_python(log)
     reqs = root / f".{engine}.txt"
     root.mkdir(parents=True, exist_ok=True)
     reqs.write_text(engine_requirements(engine), encoding="utf-8")
@@ -549,7 +602,7 @@ def install_engine(engine: str, root: Path, log=print) -> Path:
     if uv:
         # --compile-bytecode: the first sentence would otherwise compile it (pypinyin's
         # dictionaries made Kokoro's first Chinese load 12 s instead of 3.7 s); pip does by default
-        cmd = [uv, "pip", "install", "--quiet", "--python", sys.executable, "--compile-bytecode",
+        cmd = [uv, "pip", "install", "--quiet", "--python", python, "--compile-bytecode",
                "--target", str(staging), "--no-deps", "-r", str(reqs)]
     else:
         cmd = [sys.executable, "-m", "pip", "install", "--quiet", "--target", str(staging),
@@ -560,7 +613,9 @@ def install_engine(engine: str, root: Path, log=print) -> Path:
     if r.returncode != 0:
         shutil.rmtree(staging, ignore_errors=True)
         raise PackError(f"engine {engine}: install failed (needs uv, or pip in this Python)")
-    (staging / ".python").write_text(f"{sys.version_info.major}.{sys.version_info.minor}\n", encoding="utf-8")
+    (staging / ".python").write_text(f"{_python_tag(python)}\n", encoding="utf-8")
+    if python != sys.executable:
+        (staging / ".interpreter").write_text(f"{python}\n", encoding="utf-8")
     if d.exists():  # made for another Python, or broken: kept, never deleted (the owner, 2026-12-02)
         old = _backup_slot(root) / engine
         _move_aside(d, old)
