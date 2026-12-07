@@ -401,6 +401,18 @@ class Downloads:
                 return p
         return None
 
+    def take(self, src: Path, out: Path) -> None:
+        shutil.copyfile(src, out)  # copied: the downloaded file stays where it is
+
+    def label(self, src: Path) -> str:
+        return src.name
+
+    def has_tree(self, f: "File") -> bool:
+        return False  # a folder of downloads holds archives, never unpacked folders
+
+    def close(self) -> None:
+        pass
+
     def wrong(self) -> list[Path]:
         """Files of a size we looked for whose sha256 matched nothing: not what was pinned."""
         return [p for p in self.sha if p not in self.used]
@@ -425,6 +437,17 @@ def add_from(lang: str, lock: Lock, home: Path, dl: Downloads, env: Mapping[str,
         if wheel is None:
             log(f"  {lang}: {p.name} matches its pin but is not a voice package of this format")
     try:
+        # a voice pack (voicepack.py) brings the folders voices.lock's archives unpacked into
+        trees = [f for f in todo if f.unpack and dl.has_tree(f)]
+        unpacked = 0
+        for f in trees:
+            unpacked += dl.put_tree(f, home)
+            done[f.dest] = f.sha256
+            log(f"  {lang}: {f.dest}/ ← {dl.folder.name}")
+        if trees:
+            marks[lang] = done
+            _save_marks(home, marks)
+            todo = [f for f in todo if f not in trees]
         gaps = set(wheel.missing()) if wheel else set()
         loose: dict[str, Path] = {}
         missing = []
@@ -440,15 +463,15 @@ def add_from(lang: str, lock: Lock, home: Path, dl: Downloads, env: Mapping[str,
         def get(f: File, out: Path) -> None:
             src = loose.get(f.sha256)
             if src is not None:
-                shutil.copyfile(src, out)  # copied: the downloaded file stays where it is
+                dl.take(src, out)
             else:
                 wheel.extract(f.sha256, out)
-            label = src.name if src is not None else wheel.folder.name
+            label = dl.label(src) if src is not None else wheel.folder.name
             if out.stat().st_size != f.size or _sha256(out) != f.sha256:
                 out.unlink()
                 raise PackError(f"{f.dest}: {label} does not match voices.lock")
             log(f"  {lang}: {f.dest} ({mb(f.size)}) ← {label}")
-        fetched = _put(lang, todo, home, get, marks, done)
+        fetched = _put(lang, todo, home, get, marks, done) + unpacked
     finally:
         if wheel:
             wheel.close()

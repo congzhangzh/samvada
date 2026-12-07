@@ -50,7 +50,11 @@ samvada --session mute              # the same, for this terminal session only
 samvada online fallback             # allow edge-tts for a language that fails offline
                                     #   (needs: pip install 'samvada[online]')
 samvada presence phone              # a chat bridge says: the owner just wrote from the phone
+samvada voices pick                 # choose each language's voice: a screen in the terminal,
+                                    #   ←→ between languages, space listens, Enter chooses
+                                    #   (samvada voices pick zh: one language; --plain: no screen)
 samvada voices verify               # check the installed voices against their checksums
+samvada voices pack en zh -o v.zip  # the installed voices in one zip, to hand on (see below)
 samvada setup                       # give Claude Code (or Codex: --agent codex) the rule: correct
                                     #   each message, speak a short summary; your own lines go in
                                     #   ~/.claude/rules/samvada.local.md, which setup never touches
@@ -83,6 +87,16 @@ and sha256, and how to install a missing engine. Put what you downloaded in one 
 names, and run `samvada voices add en zh --from <folder>`: each file is found by its size, then its
 sha256, and checked against the lock again; nothing goes to the network. A pack with a file
 missing installs nothing and lists that file's URLs.
+
+**Hand your voices to another machine or person.** `samvada voices pack en zh --kokoro -o v.zip`
+writes the installed packs into one zip (stored, not compressed: the models are compressed
+already), with a manifest and `LICENSES.md`, the terms of each voice. On the other side,
+`samvada voices add --from v.zip` installs every pack in it with no network (or name the
+languages). Each plain file is checked against the lock on both sides; the folders `voices add`
+unpacked from an archive (g2pW, the NLTK data) travel as they are, each file checked against the
+zip's manifest. Engines never travel: each belongs to one platform and one Python, so the other
+side installs its own (`samvada voices add`, or the standalone bundle offline). Passing a voice on
+is redistribution: its terms below decide whether that is allowed.
 
 | Pack | Voice | Engine | Source |
 |---|---|---|---|

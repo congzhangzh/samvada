@@ -292,3 +292,71 @@ def test_add_kokoro_installs_the_kokoro_engine(env, hub, monkeypatch):
     assert cli.main(["voices", "add", "en", "--kokoro"]) == 0
     assert calls == ["kokoro"]
     assert "kokoro-onnx==0.6.1" in packs.engine_requirements("kokoro")
+
+
+def test_a_voice_pack_carries_voices_to_another_machine_with_no_network(env, hub, tmp_path):
+    """Boss Cong, 2026-12-07: pack the voices, hand them on, unpack them on another machine."""
+    write_lock(Path(env.vars["SAMVADA_VOICE_LOCK"]), hub.entries + kokoro_entries(hub, env))
+    assert env.run("voices", "add", "en", "zh", "ja", "--engine", "never").returncode == 0
+    assert env.run("voices", "add", "en", "--kokoro", "--engine", "never").returncode == 0
+    out = tmp_path / "hand-on" / "voices.zip"
+    r = env.run("voices", "pack", "en", "zh", "ja", "en-kokoro", "-o", str(out))
+    assert r.returncode == 0, r.stderr
+    assert "samvada voices add --from voices.zip" in r.stdout
+    with zipfile.ZipFile(out) as z:
+        names = z.namelist()
+        assert {"SAMVADA-VOICES.json", "LICENSES.md", "files/en_US-lessac-high.onnx",
+                "files/g2pW/g2pw.onnx", "files/nltk_data/corpora/cmudict/README"} <= set(names)
+        assert all(i.compress_type == zipfile.ZIP_STORED for i in z.infolist())
+        assert "Samvada's MIT license does not cover the voices" in z.read("LICENSES.md").decode()
+    assert env.run("voices", "pack", "en", "-o", str(out)).returncode == 1  # never overwritten
+
+    other = tmp_path / "other-machine-voices"  # another machine: no Hub, an empty voices folder
+    n = len(hub.hits)
+    r = env.run("voices", "add", "--from", str(out), "--engine", "never", SAMVADA_VOICES=str(other),
+                HF_ENDPOINT="http://127.0.0.1:9")
+    assert r.returncode == 0, r.stderr
+    assert len(hub.hits) == n  # nothing downloaded
+    for lang in ("en", "zh", "ja", "en-kokoro"):
+        assert f"{lang}: installed, verified" in r.stdout
+    assert (other / "g2pW" / "g2pw.onnx").read_bytes() == b"G" * 300
+    assert (other / "kokoro/v1.0/kokoro-v1.0.onnx").read_bytes() == b"K" * 3000
+    assert not list(other.glob(".*.voicepack")) and not list(other.rglob("*.voicepack"))
+    r = env.run("voices", "verify", "en", "zh", "ja", "en-kokoro", SAMVADA_VOICES=str(other))
+    assert r.returncode == 0 and r.stdout.count("verified") == 4, r.stdout
+
+
+def test_a_voice_pack_with_a_changed_file_installs_nothing_of_it(env, hub, tmp_path):
+    assert env.run("voices", "add", "en", "zh", "--engine", "never").returncode == 0
+    good = tmp_path / "good.zip"
+    assert env.run("voices", "pack", "en", "zh", "-o", str(good)).returncode == 0
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(good) as src, zipfile.ZipFile(bad, "w") as dst:
+        for i in src.infolist():
+            data = src.read(i)
+            if i.filename == "files/g2pW/g2pw.onnx":
+                data = b"X" * len(data)  # inside an unpacked folder: caught by the manifest
+            if i.filename == "files/en_US-lessac-high.onnx":
+                data = b"X" * len(data)  # a plain file: caught by voices.lock
+            dst.writestr(i, data)
+    other = tmp_path / "other"
+    r = env.run("voices", "add", "--from", str(bad), "--engine", "never", SAMVADA_VOICES=str(other),
+                HF_ENDPOINT="http://127.0.0.1:9")
+    assert r.returncode == 1
+    assert "does not match its manifest" in r.stderr
+    assert not (other / "g2pW").exists() and not (other / "en_US-lessac-high.onnx").exists()
+
+
+def test_pack_refuses_what_is_not_installed_as_pinned(env, hub, tmp_path):
+    r = env.run("voices", "pack", "en", "-o", str(tmp_path / "x.zip"))
+    assert r.returncode == 1 and "missing or differs from voices.lock" in r.stderr
+    assert not (tmp_path / "x.zip").exists() and not (tmp_path / "x.zip.part").exists()
+
+
+def test_verify_checks_files_put_there_without_samvada(env, hub):
+    """His Kokoro files came by hand: verify used to skip them ("not installed by samvada")."""
+    write_lock(Path(env.vars["SAMVADA_VOICE_LOCK"]), hub.entries + kokoro_entries(hub, env))
+    env.run("voices", "add", "en", "--kokoro", "--engine", "never")
+    (hub.own / ".samvada-packs.json").unlink()  # as if copied in by hand
+    r = env.run("voices", "verify")
+    assert "en-kokoro: verified (not recorded as installed by samvada)" in r.stdout

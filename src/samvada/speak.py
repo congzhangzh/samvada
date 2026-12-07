@@ -50,7 +50,7 @@ def _why_not(voice: engines.Voice, home: Path | None, env: Mapping[str, str]) ->
         return "has no voice pack"
     where = engines.engine_where(voice.engine, env)
     if where == "broken":
-        return f"engine made for another Python (samvada voices add {voice.lang})"
+        return f"engine made for another Python ({engines.refresh_cmd(voice.engine, voice.lang)})"
     if not engines.can_run(where):
         return f"engine not installed (samvada voices add {voice.lang})"
     return "failed"
@@ -122,8 +122,8 @@ def speak(pairs: list[tuple[str, str]], *, state: State, voices: dict[str, Voice
                 broken = [v.engine for v in (voice, fb) if v is not None
                           and engines.voice_home(v, voices_dirs) is not None
                           and engines.engine_where(v.engine, env) == "broken"]
-                skipped.append(f"{lang}(engine {broken[0]} made for another Python: samvada voices add"
-                               f" {lang}{' --kokoro' if broken[0] == 'kokoro' else ''})" if broken
+                skipped.append(f"{lang}(engine {broken[0]} made for another Python:"
+                               f" {engines.refresh_cmd(broken[0], lang)})" if broken
                                else f"{lang}(no voice pack)")
                 continue
             played += 1

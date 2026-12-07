@@ -85,9 +85,9 @@ def run(state: State, env: Mapping[str, str] = os.environ, out=print) -> int:
         where = engines.engine_where(v.engine, env)
         if where == "broken":
             problems.append(f"engine {v.engine} was made for another Python and cannot run here:"
-                            f" samvada voices add {lang} installs it again")
+                            f" {engines.refresh_cmd(v.engine, lang)} installs it again")
         hints = [f"engine {v.engine} is older than this Samvada's pins (it still runs):"
-                 f" samvada voices add {lang} refreshes it"] if where == "stale" else []
+                 f" {engines.refresh_cmd(v.engine, lang)} refreshes it"] if where == "stale" else []
         if where == "missing":
             problems.append(
                 f"engine {v.engine} not installed: put the voicevox_core wheel in "
@@ -105,7 +105,8 @@ def run(state: State, env: Mapping[str, str] = os.environ, out=print) -> int:
             out(f"      {p}")
         if home is not None:
             place = v.model if Path(v.model).is_absolute() else f"in {home}"
-            out(f"      {place}; engine from {where}")
+            shown = {"stale": "samvada (out of date)", "broken": "samvada (made for another Python)"}
+            out(f"      {place}; engine from {shown.get(where, where)}")
         if v.origin.get("model", "default") != "default" and not v.license:
             out("      licence: not given (your choice of model: see its own terms)")
         out(f"      order: " + " → ".join(engines.order(v, dirs, state.online(env).value, env)))

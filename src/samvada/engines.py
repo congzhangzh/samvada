@@ -312,7 +312,7 @@ def order(voice: Voice, dirs: list[Path], online_mode: str,
         what = ("no voice pack" if voice_home(v, dirs) is None else
                 f"engine {v.engine} made for another Python" if engine_where(v.engine, env) == "broken"
                 else f"engine {v.engine} not installed")
-        hint = f"; samvada voices add {v.lang} --kokoro" if v.engine == "kokoro" else ""
+        hint = f"; {refresh_cmd(v.engine, v.lang)}" if v.engine == "kokoro" else ""
         return f"{v.engine} {name} ({what}{hint})"
     out = [label(voice)]
     if voice.fallback is not None:
@@ -393,6 +393,14 @@ def engine_where(engine: str, env: Mapping[str, str] = os.environ) -> str:
     return "PATH" if shutil.which(engine, path=env.get("PATH")) else "missing"
 
 
+def refresh_cmd(engine: str, lang: str) -> str:
+    """The command that (re)installs this language's engine: Kokoro's comes with a Kokoro pack,
+    and only en and zh have one (voices.lock), so French on Kokoro is refreshed through en."""
+    if engine == "kokoro":
+        return f"samvada voices add {lang if lang in ('en', 'zh') else 'en'} --kokoro"
+    return f"samvada voices add {lang}"
+
+
 def can_run(where: str) -> bool:
     """engine_where's answer: can this engine speak here?"""
     return where not in ("missing", "broken")
@@ -421,7 +429,7 @@ def offline(voice: Voice, text: str, out: Path, home: Path, debug: bool = False)
     found = engine_cmd(voice.engine)
     if found is None and engine_where(voice.engine) == "broken":
         print(f"samvada: engine {voice.engine} was made for another Python and cannot run here;"
-              f" samvada voices add {voice.lang} installs it again", file=sys.stderr)
+              f" {refresh_cmd(voice.engine, voice.lang)} installs it again", file=sys.stderr)
         return False
     if found is None:
         if debug:

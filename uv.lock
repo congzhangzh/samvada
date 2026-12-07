@@ -680,7 +680,7 @@ wheels = [
 
 [[package]]
 name = "samvada"
-version = "20261207.1"
+version = "20261207.2"
 source = { editable = "." }
 
 [package.optional-dependencies]

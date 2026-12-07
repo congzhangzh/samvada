@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
+import zipfile
 
 from pathlib import Path
 
-from . import __version__, engines, packs, paths, voicepkg
+from . import __version__, engines, packs, paths, voicepack, voicepkg
 from .presence import where
 from .speak import say, speak
 from .state import ONLINE_MODES, State, session_key
@@ -35,6 +37,9 @@ usage: samvada speak [--wait] [--save DIR] <lang> "<text>" [<lang> "<text>" ...]
                                        --from DIR: install what you downloaded, no network
        samvada voices verify [<lang>...] | remove <lang>...
                                        remove: moved aside to voices-backups/<date>, never deleted
+       samvada voices pack <lang>... [--kokoro] [-o FILE]
+                                       one zip of installed voices to hand on; the other side:
+                                       samvada voices add --from FILE (no network)
        samvada voices pick [<lang>...] [--dir DIR]... [--plain | --table]
                                        listen to each voice file of a language and choose one
                                        (no language: all, ←→ between them); saved in
@@ -96,6 +101,9 @@ usage: samvada voices [list]
        samvada voices add <lang>... [--kokoro] [--engine auto|always|never] [--urls | --from DIR]
        samvada voices verify [<lang>...] | remove <lang>...
                                        remove: moved aside to voices-backups/<date>, never deleted
+       samvada voices pack <lang>... [--kokoro] [-o FILE]
+                                       one zip of installed voices to hand on; the other side:
+                                       samvada voices add --from FILE (no network)
        samvada voices pick [<lang>...] [--dir DIR]... [--plain | --table]
 
 add     downloads each language's voice pack once (samvada's GitHub release, else Hugging
@@ -103,7 +111,10 @@ add     downloads each language's voice pack once (samvada's GitHub release, els
         when missing; never; always)
 --kokoro  the Kokoro fallback packs for en, zh
 --urls  download nothing: print each file's URLs, size and sha256 (SAMVADA_DOWNLOAD=urls too)
---from  install from a folder of downloaded files, matched by size and sha256, no network
+--from  install from a folder of downloaded files, matched by size and sha256, no network,
+        or from a voice pack (`voices pack`): every language in it when none is named
+pack    the installed voice packs of these languages in one zip, with their terms
+        (LICENSES.md); engines stay out (one platform, one Python each)
 
 """ + HINT
 
@@ -480,6 +491,9 @@ def _voices(rest: list[str], voices: dict) -> int:
     home = paths.install_voices_dir()
     sub, args = (rest[0], rest[1:]) if rest else ("list", [])
     if sub == "pick":
+        if any(a in ("-h", "--help") for a in args):
+            print(VOICES_USAGE)
+            return 0
         from . import pick
         return pick.main(args, voices)
     if sub in ("-h", "--help", "help"):
@@ -501,6 +515,13 @@ def _voices(rest: list[str], voices: dict) -> int:
         del args[i:i + 2]
     if source is not None and mode == "urls":
         raise Usage("--urls prints what --from installs: one or the other")
+    out_zip = None
+    if sub == "pack" and "-o" in args:
+        i = args.index("-o")
+        if i + 1 >= len(args):
+            raise Usage("-o <file>")
+        out_zip = Path(args[i + 1]).expanduser()
+        del args[i:i + 2]
     kokoro = "--kokoro" in args
     if kokoro:
         args = [a for a in args if a != "--kokoro"]
@@ -537,6 +558,22 @@ def _voices(rest: list[str], voices: dict) -> int:
                   f"engine {voice.engine}: {engines.engine_where(voice.engine)}{boxed}")
         print(f"install folder: {home}")
         return 0
+    pack_file = source is not None and voicepack.is_pack(source)
+    if sub == "add" and not args and pack_file:
+        with zipfile.ZipFile(source) as z:  # every pack in it
+            args = list(json.loads(z.read(voicepack.MANIFEST).decode("utf-8")).get("packs", {}))
+    if sub == "pack" and args:
+        names = [f"{l.split('-')[0]}-kokoro" for l in args] if kokoro else list(args)
+        out = out_zip or Path.cwd() / voicepack.default_name(names)
+        print(f"samvada: packing {' '.join(names)} from {home}")
+        try:
+            voicepack.pack(names, lock, home, out)
+        except packs.PackError as e:
+            say(str(e))
+            return 1
+        print(f"{out} ({packs.mb(out.stat().st_size)}): on the other side,"
+              f" samvada voices add --from {out.name}")
+        return 0
     if sub == "add" and args:
         asked = list(args)  # as typed, for the lines that say what to run next
         if kokoro:  # en zh --kokoro: the Kokoro packs (and the engine), not Piper's
@@ -557,7 +594,7 @@ def _voices(rest: list[str], voices: dict) -> int:
         dl = None
         if source is not None:
             try:
-                dl = packs.Downloads(source)
+                dl = voicepack.VoicePack(source, home) if pack_file else packs.Downloads(source)
             except packs.PackError as e:
                 say(str(e))
                 return 1
@@ -595,6 +632,7 @@ def _voices(rest: list[str], voices: dict) -> int:
                 say(f"{lang}: {e}")
                 status = 1
         if dl is not None:
+            dl.close()
             for p in dl.wrong():
                 say(f"ignored {p.name}: its size is a pinned file's, its sha256 is not "
                     "(another version, or a broken download)")
@@ -607,12 +645,18 @@ def _voices(rest: list[str], voices: dict) -> int:
     if sub == "verify":
         status = 0
         mine = packs.installed(home)  # every language's pack, and the Kokoro fallback packs
-        for lang in args or list(voices) + [p for p in mine if p not in voices]:
-            if lang not in packs.installed(home):
-                print(f"{lang}: not installed by samvada in {home}; not verified")
+
+        def present(p: str) -> bool:  # put there another way (by hand, an older Samvada)
+            return any((home / f.dest).exists() for f in lock.pack(p))
+        extra = [p for p in lock_packs(lock) if p not in voices and (p in mine or present(p))]
+        for lang in args or list(voices) + extra:
+            recorded = lang in mine
+            if not recorded and not present(lang):
+                print(f"{lang}: not installed in {home}; not verified")
                 continue
             problems = packs.verify(lang, lock, home)
-            print(f"{lang}: " + ("verified" if not problems else "; ".join(problems)))
+            note = "" if recorded else " (not recorded as installed by samvada)"
+            print(f"{lang}: " + ("verified" if not problems else "; ".join(problems)) + note)
             status |= bool(problems)
         return status
     if sub == "remove" and args:
