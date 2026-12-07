@@ -83,6 +83,11 @@ def run(state: State, env: Mapping[str, str] = os.environ, out=print) -> int:
             if "v1.1" in model.name and not model.with_name("config.json").is_file():
                 problems.append(f"{model.name} needs its config.json beside it")
         where = engines.engine_where(v.engine, env)
+        if where == "broken":
+            problems.append(f"engine {v.engine} was made for another Python and cannot run here:"
+                            f" samvada voices add {lang} installs it again")
+        hints = [f"engine {v.engine} is older than this Samvada's pins (it still runs):"
+                 f" samvada voices add {lang} refreshes it"] if where == "stale" else []
         if where == "missing":
             problems.append(
                 f"engine {v.engine} not installed: put the voicevox_core wheel in "
@@ -96,7 +101,7 @@ def run(state: State, env: Mapping[str, str] = os.environ, out=print) -> int:
                 f"engine {v.engine} not installed (samvada voices add {lang})")
         mark = BAD if problems and on.value == "on" else NOTE if problems else OK
         out(f"{mark}{head}")
-        for p in problems:
+        for p in problems + hints:
             out(f"      {p}")
         if home is not None:
             place = v.model if Path(v.model).is_absolute() else f"in {home}"

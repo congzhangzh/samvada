@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from samvada import packs
+
 REV = "0123456789abcdef0123456789abcdef01234567"
 
 
@@ -227,6 +229,9 @@ def test_managed_engine_is_preferred_over_path(env, hub, tmp_path):
         "open(os.environ['FAKE_LOG'], 'a', encoding='utf-8').write('managed ' + a[a.index('-m') + 1] + '\\n')\n", encoding="utf-8")
     (eng / "piper" / ".python").write_text(f"{sys.version_info.major}.{sys.version_info.minor}\n", encoding="utf-8")
     env.run("voices", "add", "en", "--engine", "never")
+    # no pins marker (made before 20261207): stale, and it still speaks
+    assert "engine piper: stale" in env.run("voices", SAMVADA_ENGINES=str(eng)).stdout
+    (eng / "piper" / ".pins").write_text(f"{packs._pins('piper')}\n", encoding="utf-8")
     r = env.run("en", "hi", SAMVADA="on", SAMVADA_ENGINES=str(eng))
     assert r.returncode == 0, r.stderr
     assert env.lines()[0] == "managed en_US-lessac-high.onnx"

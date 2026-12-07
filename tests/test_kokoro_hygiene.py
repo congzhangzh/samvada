@@ -98,7 +98,7 @@ def test_on_a_python_too_new_for_onnxruntime_an_engine_gets_its_own(tmp_path, mo
     assert engines.engine_where("kokoro", env) == "samvada"
     own.unlink()  # its Python gone: the engine is no longer whole, and is reinstalled
     assert not packs.engine_ok(d) and packs.engine_interpreter(d) == packs.sys.executable
-    assert engines.engine_where("kokoro", env) == "missing"
+    assert engines.engine_where("kokoro", env) == "broken"
 
 
 def test_without_uv_a_python_too_new_says_how_to_fix_it(tmp_path, monkeypatch):
@@ -137,3 +137,53 @@ def test_an_engine_replaced_for_another_python_is_kept(tmp_path, monkeypatch):
     assert any(str(slot / "kokoro") in line for line in said)
     packs.install_engine("kokoro", root, log=said.append)  # already fine: nothing moves
     assert len(list((tmp_path / "engines-backups").iterdir())) == 1
+
+
+def _fake_engine(root, engine, python, pins):
+    d = root / engine
+    (d / packs.ENGINE_PACKAGE.get(engine, "piper")).mkdir(parents=True)
+    if python:
+        (d / ".python").write_text(f"{python}\n", encoding="utf-8")
+    if pins:
+        (d / ".pins").write_text(f"{pins}\n", encoding="utf-8")
+    return d
+
+
+def test_an_upgrade_never_keeps_an_engine_made_for_another_python(tmp_path, monkeypatch):
+    """Boss Cong, 2026-12-07: "if I upgrade the old one, will its engine still be the old one?"
+    It was: Kokoro was checked for its folder alone, so after Samvada moved to another Python it
+    kept loading a numpy built for the old one. Now it is broken: never run, reinstalled."""
+    here = f"{sys.version_info.major}.{sys.version_info.minor}"
+    root = tmp_path / "engines"
+    env = {"SAMVADA_ENGINES": str(root), "PATH": ""}
+    d = _fake_engine(root, "kokoro", "3.9", packs._pins("kokoro"))
+    assert packs.engine_state(d) == "broken"
+    assert engines.engine_where("kokoro", env) == "broken"
+    assert not engines.can_run("broken")
+    assert engines._py_engine_cmd("kokoro", env) is None or engines._py_engine_cmd("kokoro", env)[0][0] != str(d)
+    (d / ".python").write_text(f"{here}\n", encoding="utf-8")
+    assert packs.engine_state(d) == "ok" and engines.engine_where("kokoro", env) == "samvada"
+
+
+def test_new_pins_make_an_engine_stale_and_voices_add_refreshes_it(tmp_path, monkeypatch):
+    here = f"{sys.version_info.major}.{sys.version_info.minor}"
+    root = tmp_path / "engines"
+    d = _fake_engine(root, "piper", here, "0123456789abcdef")  # an older Samvada's pins
+    assert packs.engine_state(d) == "stale"
+    old = _fake_engine(tmp_path / "older", "kokoro", None, None)  # made before any marker
+    assert packs.engine_state(old) == "stale"
+    by_hand = _fake_engine(tmp_path / "older", "voicevox", None, None)  # no lock: never refreshed
+    assert packs.engine_state(by_hand) == "ok"
+    cmds = []
+
+    def run(cmd, *a, **k):
+        cmds.append(cmd)
+        Path(cmd[cmd.index("--target") + 1], "piper").mkdir(parents=True)
+        return subprocess.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(packs.shutil, "which", lambda name, *a, **k: "/fake/uv" if name == "uv" else None)
+    monkeypatch.setattr(packs.subprocess, "run", run)
+    packs.install_engine("piper", root, log=lambda *a: None)
+    assert cmds and packs.engine_state(root / "piper") == "ok"
+    assert (root / "piper" / ".pins").read_text(encoding="utf-8").strip() == packs._pins("piper")
+    [kept] = (tmp_path / "engines-backups").iterdir()  # the stale one, kept
+    assert (kept / "piper" / ".pins").read_text(encoding="utf-8") == "0123456789abcdef\n"

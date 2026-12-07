@@ -515,19 +515,53 @@ def remove(lang: str, lock: Lock, home: Path) -> Path | None:
 
 
 # -- engines -------------------------------------------------------------------------------
-def engine_ok(d: Path) -> bool:
-    """An engine folder made by install_engine that can run: for this Python, or with its own
-    Python (`.interpreter`, when Samvada's is too new for the engine) still in place."""
-    tag = f"{sys.version_info.major}.{sys.version_info.minor}"
+ENGINE_PACKAGE = {"kokoro": "kokoro_onnx", "voicevox": "voicevox_core"}  # the rest: piper
+
+
+def _pins(engine: str) -> str | None:
+    """A fingerprint of the engine's pinned requirements (its lock), or None without one."""
     try:
-        package = {"kokoro": "kokoro_onnx", "voicevox": "voicevox_core"}.get(d.name, "piper")
-        if not (d / package).is_dir():
-            return False
-        if (d / ".interpreter").is_file():
-            return Path((d / ".interpreter").read_text(encoding="utf-8").strip()).is_file()
-        return (d / ".python").read_text(encoding="utf-8").strip() == tag
+        return hashlib.sha256(engine_requirements(engine).encode("utf-8")).hexdigest()[:16]
     except OSError:
-        return False
+        return None
+
+
+def engine_state(d: Path) -> str:
+    """What the engine folder `d` is worth to this Samvada:
+    ok      made by install_engine for this Python (or with its own Python) and these pins;
+    stale   it runs, but was made for older pins, or before folders were marked (Python
+            unknown): `voices add` installs it again;
+    broken  made for another Python (its numpy, onnxruntime... cannot load here), or its own
+            Python is gone: never run, `voices add` installs it again;
+    missing no engine there.
+    An upgrade of Samvada changes neither by itself: the engine is checked here, every time."""
+    if not (d / ENGINE_PACKAGE.get(d.name, "piper")).is_dir():
+        return "missing"
+    try:
+        own = (d / ".interpreter").read_text(encoding="utf-8").strip()
+    except OSError:
+        own = None
+    if own is not None:
+        if not Path(own).is_file():
+            return "broken"
+    else:
+        try:
+            tag = (d / ".python").read_text(encoding="utf-8").strip()
+        except OSError:  # made before the markers; one put in by hand (VOICEVOX: no lock) is fine
+            return "stale" if _pins(d.name) else "ok"
+        if tag != f"{sys.version_info.major}.{sys.version_info.minor}":
+            return "broken"
+    want = _pins(d.name)
+    try:
+        have = (d / ".pins").read_text(encoding="utf-8").strip()
+    except OSError:
+        have = None
+    return "stale" if want and have != want else "ok"
+
+
+def engine_ok(d: Path) -> bool:
+    """An engine folder made by install_engine for this Python (or its own) and these pins."""
+    return engine_state(d) == "ok"
 
 
 def engine_interpreter(d: Path) -> str:
@@ -616,7 +650,9 @@ def install_engine(engine: str, root: Path, log=print) -> Path:
     (staging / ".python").write_text(f"{_python_tag(python)}\n", encoding="utf-8")
     if python != sys.executable:
         (staging / ".interpreter").write_text(f"{python}\n", encoding="utf-8")
-    if d.exists():  # made for another Python, or broken: kept, never deleted (the owner, 2026-12-02)
+    if _pins(engine):
+        (staging / ".pins").write_text(f"{_pins(engine)}\n", encoding="utf-8")
+    if d.exists():  # stale or broken: kept, never deleted (the owner, 2026-12-02)
         old = _backup_slot(root) / engine
         _move_aside(d, old)
         log(f"  engine {engine}: the old one is kept in {old}")

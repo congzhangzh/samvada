@@ -20,7 +20,7 @@ from importlib import resources
 from pathlib import Path
 
 from . import paths
-from .packs import engine_interpreter, engine_ok
+from .packs import engine_interpreter, engine_state
 
 TIMEOUT = 180  # seconds for one clip
 
@@ -174,7 +174,10 @@ def _missing(t: dict, below: dict, env: Mapping[str, str]) -> str:
     model, engine = t["model"], t.get("engine", below.get("engine", "piper"))
     if not _model_found(model, env):
         return "not installed here"
-    if engine_where(engine, env) == "missing":
+    where = engine_where(engine, env)
+    if where == "broken":
+        return f"engine {engine} was made for another Python (samvada voices add <lang>)"
+    if not can_run(where):
         return f"engine {engine} not installed"
     m = Path(model).expanduser()
     if not m.is_absolute():
@@ -296,7 +299,7 @@ def usable_home(voice: Voice | None, dirs: list[Path],
     if voice is None:
         return None
     home = voice_home(voice, dirs)
-    return home if home is not None and engine_where(voice.engine, env) != "missing" else None
+    return home if home is not None and can_run(engine_where(voice.engine, env)) else None
 
 
 def order(voice: Voice, dirs: list[Path], online_mode: str,
@@ -306,7 +309,9 @@ def order(voice: Voice, dirs: list[Path], online_mode: str,
         name = v.style or Path(v.model).stem
         if usable_home(v, dirs, env) is not None:
             return f"{v.engine} {name}"
-        what = "no voice pack" if voice_home(v, dirs) is None else f"engine {v.engine} not installed"
+        what = ("no voice pack" if voice_home(v, dirs) is None else
+                f"engine {v.engine} made for another Python" if engine_where(v.engine, env) == "broken"
+                else f"engine {v.engine} not installed")
         hint = f"; samvada voices add {v.lang} --kokoro" if v.engine == "kokoro" else ""
         return f"{v.engine} {name} ({what}{hint})"
     out = [label(voice)]
@@ -354,7 +359,7 @@ def _py_engine_cmd(engine: str, env: Mapping[str, str]) -> tuple[list[str], dict
     this Python."""
     package, runner = PY_ENGINES[engine]
     d = paths.engines_dir(env) / engine
-    if (d / package).is_dir():
+    if engine_state(d) in ("ok", "stale"):
         python = engine_interpreter(d)
         return [python, "-s", "-m", runner], {"PYTHONPATH": _engine_path(d, python, env)}
     if importlib.util.find_spec(package):
@@ -367,7 +372,7 @@ def engine_cmd(engine: str, env: Mapping[str, str] = os.environ) -> tuple[list[s
     if engine in PY_ENGINES:
         return _py_engine_cmd(engine, env)
     d = paths.engines_dir(env) / engine
-    if engine_ok(d):
+    if engine_state(d) in ("ok", "stale"):
         python = engine_interpreter(d)
         return [python, "-s", "-m", "piper"], {"PYTHONPATH": _engine_path(d, python, env)}
     exe = shutil.which(engine, path=env.get("PATH"))
@@ -375,15 +380,22 @@ def engine_cmd(engine: str, env: Mapping[str, str] = os.environ) -> tuple[list[s
 
 
 def engine_where(engine: str, env: Mapping[str, str] = os.environ) -> str:
-    if engine in PY_ENGINES:
-        d = paths.engines_dir(env) / engine
-        # its own Python gone (uv python uninstall): missing, so `voices add` installs it again
-        if (d / PY_ENGINES[engine][0]).is_dir() and (not (d / ".interpreter").exists() or engine_ok(d)):
-            return "samvada"
-        return "python" if importlib.util.find_spec(PY_ENGINES[engine][0]) else "missing"
-    if engine_ok(paths.engines_dir(env) / engine):
+    """Where the engine comes from: samvada (its engines folder), stale (there, but made for
+    older pins: it runs; `voices add` refreshes it), broken (there, made for another Python:
+    it cannot run), python (this Python's own packages), PATH, or missing."""
+    state = engine_state(paths.engines_dir(env) / engine)
+    if state in ("stale", "broken"):
+        return state
+    if state == "ok":
         return "samvada"
+    if engine in PY_ENGINES:
+        return "python" if importlib.util.find_spec(PY_ENGINES[engine][0]) else "missing"
     return "PATH" if shutil.which(engine, path=env.get("PATH")) else "missing"
+
+
+def can_run(where: str) -> bool:
+    """engine_where's answer: can this engine speak here?"""
+    return where not in ("missing", "broken")
 
 
 def _run(cmd: list[str], *, cwd: Path | None, env: Mapping[str, str], stdin: str | None,
@@ -407,6 +419,10 @@ def _ok(out: Path) -> bool:
 
 def offline(voice: Voice, text: str, out: Path, home: Path, debug: bool = False) -> bool:
     found = engine_cmd(voice.engine)
+    if found is None and engine_where(voice.engine) == "broken":
+        print(f"samvada: engine {voice.engine} was made for another Python and cannot run here;"
+              f" samvada voices add {voice.lang} installs it again", file=sys.stderr)
+        return False
     if found is None:
         if debug:
             print(f"samvada: {voice.engine} is not installed (samvada voices add {voice.lang})",

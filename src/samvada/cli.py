@@ -464,7 +464,7 @@ def _voices_urls(args: list[str], lock, home: Path, engine_mode: str, engine_of,
             say(f"{lang}: {e}")
             return 1
         engine = engine_of(lang)
-        if engine_mode != "never" and engines.engine_where(engine) == "missing" \
+        if engine_mode != "never" and engines.engine_where(engine) in ("missing", "stale", "broken") \
                 and engine not in todo_engines:
             todo_engines.append(engine)
     print("then install them, with no network:")
@@ -574,11 +574,11 @@ def _voices(rest: list[str], voices: dict) -> int:
                 print(f"{lang}: {'installed' if got else 'already installed'}, verified")
                 engine = engine_of(lang)
                 where_ = engines.engine_where(engine)
-                if dl is not None and where_ == "missing" and engine_mode == "auto":
+                if dl is not None and where_ in ("missing", "stale", "broken") and engine_mode == "auto":
                     if engine not in later:  # --from never reaches the network by itself
                         later.append(engine)
-                elif where_ != "samvada" and (engine_mode == "always"
-                                              or (engine_mode == "auto" and where_ == "missing")):
+                elif where_ != "samvada" and (engine_mode == "always" or (
+                        engine_mode == "auto" and where_ in ("missing", "stale", "broken"))):
                     packs.install_engine(engine, paths.engines_dir())
                     print(f"{lang}: engine {engine} installed in {paths.engines_dir() / engine}")
             except packs.Missing as e:

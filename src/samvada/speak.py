@@ -39,7 +39,7 @@ def from_package(voice: Voice, env: Mapping[str, str]) -> Path | None:
         say(f"{voice.lang}: its voice package could not be installed: {e}")
         return None
     say(f"{voice.lang}: voice installed from {pkg.name} {pkg.version} into {home}")
-    if engines.engine_where(voice.engine, env) == "missing":
+    if not engines.can_run(engines.engine_where(voice.engine, env)):
         say(f"{voice.lang}: engine {voice.engine} is not installed: samvada voices add {voice.lang}")
     return engines.voice_home(voice, [home])
 
@@ -48,7 +48,10 @@ def _why_not(voice: engines.Voice, home: Path | None, env: Mapping[str, str]) ->
     """Why the primary voice did not speak, in the words `status` and `doctor` use."""
     if home is None:
         return "has no voice pack"
-    if engines.engine_where(voice.engine, env) == "missing":
+    where = engines.engine_where(voice.engine, env)
+    if where == "broken":
+        return f"engine made for another Python (samvada voices add {voice.lang})"
+    if not engines.can_run(where):
         return f"engine not installed (samvada voices add {voice.lang})"
     return "failed"
 
@@ -116,7 +119,12 @@ def speak(pairs: list[tuple[str, str]], *, state: State, voices: dict[str, Voice
             fb = voice.fallback
             fb_home = engines.usable_home(fb, voices_dirs, env) if mode != "always" else None
             if home is None and fb_home is None and mode == "off":
-                skipped.append(f"{lang}(no voice pack)")
+                broken = [v.engine for v in (voice, fb) if v is not None
+                          and engines.voice_home(v, voices_dirs) is not None
+                          and engines.engine_where(v.engine, env) == "broken"]
+                skipped.append(f"{lang}(engine {broken[0]} made for another Python: samvada voices add"
+                               f" {lang}{' --kokoro' if broken[0] == 'kokoro' else ''})" if broken
+                               else f"{lang}(no voice pack)")
                 continue
             played += 1
             wav, mp3 = Path(qdir, f"{i}-{lang}.wav"), Path(qdir, f"{i}-{lang}.mp3")
