@@ -49,7 +49,7 @@ def _read(path: Path, limit: int = 200) -> str | None:
 @dataclass
 class Setting:
     value: str
-    where: str  # "session" | "global" | "default" | "env"
+    where: str  # "session" | "global" | "default" | "env" | "bundle" (profile only)
 
 
 class State:
@@ -144,14 +144,18 @@ class State:
         (self.scope_dir(session) / "profile").unlink(missing_ok=True)
 
     def profile(self, env: Mapping[str, str] = os.environ) -> Setting:
-        """The voice profile in force: $SAMVADA_PROFILE, else session, else global, else
-        `balanced` (the package's own defaults, what a release ships)."""
+        """The voice profile in force: $SAMVADA_PROFILE, else session, else global, else the
+        standalone bundle's own (BUNDLE.json: `kokoro`), else `balanced` (the package's own
+        defaults, what a release ships)."""
         if env.get("SAMVADA_PROFILE"):
             return Setting(env["SAMVADA_PROFILE"], "env")
         for scope, d in self._dirs():
             value = (_read(d / "profile") or "").strip()
             if value:
                 return Setting(value, scope)
+        from .paths import bundle_profile
+        if name := bundle_profile():
+            return Setting(name, "bundle")
         return Setting("balanced", "default")
 
     # -- online mode -------------------------------------------------------------------

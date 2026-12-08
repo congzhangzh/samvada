@@ -26,9 +26,15 @@ samvada voices add en zh --kokoro   # optional: Kokoro, the fallback for en and 
 English and Chinese have a second voice, **Kokoro** (Apache-2.0, full fp32 models: en 354 MB,
 zh 379 MB, and its engine). It is installed only with `--kokoro`, and speaks when the Piper
 voice is missing or fails (`samvada status` shows each language's order). To make it your
-default, name it for that language in `~/.config/samvada/voices.local.toml`
-(`[en]` `engine = "kokoro"`, `model = "kokoro/v1.0/kokoro-v1.0.onnx"`, `style = "af_heart"`);
-Piper then becomes its fallback.
+default, `samvada profile use kokoro`: Kokoro speaks en, zh and fr (fr through the en model's
+`ff_siwis`) wherever it is installed, and Piper becomes the fallback; `samvada profile use
+balanced` switches back. `samvada voices pick` picks any installed voice of either family.
+
+**Offline, no Python needed:** the standalone bundles on each GitHub release (Linux x86_64 and
+arm64, macOS arm64, Windows x64 and ARM64; about 1.4 GB) hold their own Python, both voice
+families for every language with their engines, and the picker. A bundle starts on the
+`kokoro` profile; unpack it anywhere and run `bin/samvada` (`bin\samvada.cmd` on Windows).
+On Windows ARM64 the picker asks by number (no curses there); elsewhere it is a full screen.
 
 Each language's voice is one wheel on samvada's GitHub release `voices-<version>` (en 106 MB,
 zh 172, ja 38, fr 58; the Kokoro fallback, `--kokoro`: en 327 MB, zh 341 MB). `samvada voices add` downloads it, checks it against the sha256 Samvada

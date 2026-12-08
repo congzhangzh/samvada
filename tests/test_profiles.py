@@ -1,4 +1,5 @@
-"""Voice profiles: balanced (the package's defaults, what a release ships), learn (built in),
+"""Voice profiles: balanced (the package's defaults, what a release ships), kokoro (built in: what
+the standalone bundle starts on), learn,
 the owner's own (like, or any name); each of the owner's files overrides the built-in profile
 of its name, key by key; voices.local.toml wins over every profile."""
 
@@ -44,7 +45,7 @@ def own_profile(env, name: str = "learn", text: str = LEARN) -> Path:
 
 
 def builtin(monkeypatch, tmp_path, text: str = LEARN):
-    """A built-in profile `learn` for the in-process tests (the package ships none but balanced)."""
+    """A built-in profile `learn` for the in-process tests (the package ships balanced and kokoro)."""
     f = tmp_path / "builtin-learn.toml"
     f.write_text(text, encoding="utf-8")
     monkeypatch.setattr(engines, "builtin_profiles", lambda: {"balanced": None, "learn": f})
@@ -91,7 +92,7 @@ def test_learn_uses_what_is_installed_and_leaves_out_the_rest(env):
 
 def test_yours_overrides_the_built_in_profile_key_by_key(env, monkeypatch, tmp_path):
     learn_files(env)
-    builtin(monkeypatch, tmp_path)      # the mechanism stays, though the package ships none
+    builtin(monkeypatch, tmp_path)      # a built-in profile of that name, under the owner's file
     env.run("profile", "use", "learn")
     own_profile(env, text='[en]\nstyle = "af_bella"\n')
     v = engines.load_voices(env=full(env))["en"]
@@ -150,3 +151,26 @@ def test_a_profile_voice_without_its_engine_leaves_the_default(env):
     assert v["en"].engine == "piper"
     assert any(x == "en: profile:learn (yours) names kokoro/v1.0/kokoro-v1.0.onnx: engine kokoro not installed"
                for x in engines.SKIPPED), engines.SKIPPED
+
+
+def test_the_built_in_kokoro_profile_puts_piper_behind_it(env):
+    learn_files(env)                    # Kokoro v1.0 (en, fr) and its engine; no v1.1-zh
+    assert "kokoro" in engines.builtin_profiles()
+    r = env.run("profile", "use", "kokoro")
+    assert r.returncode == 0 and "new profile" not in r.stdout, r.stdout
+    v = engines.load_voices(env=full(env))
+    assert (v["en"].engine, v["en"].style) == ("kokoro", "af_heart")
+    assert v["en"].origin["model"] == "profile:kokoro" and "Apache-2.0" in v["en"].license
+    assert (v["en"].fallback.engine, v["en"].fallback.model) == ("piper", "en_US-lessac-high.onnx")
+    assert (v["fr"].engine, v["fr"].style) == ("kokoro", "ff_siwis")
+    assert (v["fr"].fallback.engine, v["fr"].fallback.model) == ("piper", "fr_FR-siwis-medium.onnx")
+    assert v["zh"].model == "zh_CN-xiao_ya-medium.onnx"  # v1.1-zh not installed: Piper speaks
+    assert v["ja"].engine == "piper-plus"               # Kokoro has no Japanese here
+    env.run("profile", "use", "balanced")                # the switch back to Piper
+    assert engines.load_voices(env=full(env))["en"].engine == "piper"
+
+
+def test_the_kokoro_profile_without_kokoro_installed_is_piper(env):
+    env.run("profile", "use", "kokoro")
+    v = engines.load_voices(env=full(env))
+    assert {l: v[l].engine for l in ("en", "zh", "fr")} == {"en": "piper", "zh": "piper", "fr": "piper"}

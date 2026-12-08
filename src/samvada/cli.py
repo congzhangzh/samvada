@@ -60,9 +60,10 @@ usage: samvada speak [--wait] [--save DIR] <lang> "<text>" [<lang> "<text>" ...]
                                        calls you (asked once at a terminal; none: "you");
                                        a standalone bundle goes on PATH (--no-path: not)
        samvada [--session] profile [use <name> | reset | list]
-                                       voice profiles: balanced (the package's defaults, what a
-                                       release ships) and yours (any name, in
-                                       ~/.config/samvada/profiles/<name>.toml)
+                                       voice profiles: balanced (the package's defaults: Piper),
+                                       kokoro (Kokoro for en, zh, fr where installed; Piper its
+                                       fallback; what a standalone bundle starts on) and yours
+                                       (any name, in ~/.config/samvada/profiles/<name>.toml)
        samvada engines [stop]          the warm engines running (Kokoro, VOICEVOX keep their
                                        model loaded between sentences); stop: stop them all
        samvada config [--list|-l]      each voice's engine, model and online voice, and where

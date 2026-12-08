@@ -1,0 +1,34 @@
+# Profile kokoro: Kokoro speaks English, Chinese and French; Japanese keeps Piper Plus. Piper,
+# the package's own voice, becomes each language's fallback. The standalone bundle carries
+# both families and starts on this profile; `samvada profile use balanced` switches to Piper,
+# `samvada voices pick` picks any installed voice. A voice whose model or engine is not
+# installed here is left out, and the package's own voice speaks
+# (`samvada voices add en zh --kokoro` installs Kokoro).
+
+[en]
+engine = "kokoro"
+model = "kokoro/v1.0/kokoro-v1.0.onnx"
+style = "af_heart"
+license = "Apache-2.0 (Kokoro-82M by hexgrad); af_heart is graded A by its authors"
+license_url = "https://huggingface.co/hexgrad/Kokoro-82M"
+
+[zh]
+engine = "kokoro"
+model = "kokoro/v1.1-zh/kokoro-v1.1-zh.onnx"
+style = "zf_001"
+license = "Apache-2.0 (Kokoro-82M-v1.1-zh by hexgrad; Chinese data from LongMaoData)"
+license_url = "https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh"
+
+[fr]
+engine = "kokoro"
+model = "kokoro/v1.0/kokoro-v1.0.onnx"
+style = "ff_siwis"
+license = "Apache-2.0 (Kokoro-82M by hexgrad); ff_siwis is trained on the SIWIS database (CC BY 4.0)"
+license_url = "https://huggingface.co/hexgrad/Kokoro-82M"
+
+# fr has no fallback in the package's map: Piper's own French voice stands behind Kokoro here.
+[fr.fallback]
+engine = "piper"
+model = "fr_FR-siwis-medium.onnx"
+license = "the SIWIS French Speech Synthesis Database: CC-BY 4.0"
+license_url = "https://datashare.is.ed.ac.uk/handle/10283/2353"

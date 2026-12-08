@@ -1,9 +1,16 @@
 """Build the standalone bundle: Samvada with its own Python, engines and voice packs (DESIGN 8.2).
 
-    uv run python release/bundle.py <version> [--langs en,zh,ja,fr] [--out DIR] [--work DIR]
-                                              [--cache DIR] [--wheelhouse DIR]
+    uv run python release/bundle.py <version> [--langs en,zh,ja,fr] [--no-kokoro] [--out DIR]
+                                              [--work DIR] [--cache DIR] [--wheelhouse DIR]
                                               [--test | --test-local]
     uv run python release/bundle.py --test-only ARCHIVE [--local] [--langs ...]
+
+Two voice families: Piper (the package's own voices, every language) and Kokoro (en, zh, and fr
+through the en model; its engine and full models, about 730 MB more). The bundle starts on the
+built-in profile `kokoro` (BUNDLE.json `profile`), so Kokoro speaks en, zh and fr and Piper is
+each one's fallback; `samvada profile use balanced` switches to Piper, `samvada voices pick`
+picks any voice (Windows x64: windows-curses in lib/ gives it the full screen; Windows arm64 has
+no wheel of it, and the picker asks by number there). --no-kokoro builds the Piper-only bundle.
 
 Built on the system it is for, by a Python of that system: Linux x86_64 and arm64, macOS
 arm64, Windows x86_64 and arm64. The platform is the running Python's build (sysconfig), not
@@ -86,6 +93,10 @@ set "PYTHONUTF8=1"
 "%HERE%\\python\\python.exe" -s -m samvada %*
 """
 
+# windows-curses: Python on Windows has no curses; the picker's screen needs it. PyPI has
+# wheels for win_amd64 only (no win_arm64, no sdist), so the arm64 bundle keeps the numbered prompt.
+WINDOWS_CURSES = "windows-curses==2.4.2"
+
 TEST_TEXT = {"en": "Samvada speaks offline.", "zh": "Samvada 离线说话。",
              "ja": "サンヴァーダはオフラインで話します。", "fr": "Samvada parle hors ligne."}
 
@@ -145,6 +156,12 @@ def launcher_of(folder: Path) -> Path:
     return folder / "bin" / ("samvada.cmd" if WINDOWS else "samvada")
 
 
+def kokoro_packs(langs: list[str]) -> list[str]:
+    """The Kokoro packs the languages need: fr speaks through the en model (ff_siwis)."""
+    want = {"en": "en", "zh": "zh", "fr": "en"}
+    return sorted({f"{want[l]}-kokoro" for l in langs if l in want})
+
+
 def voices_md(langs: list[str]) -> str:
     lock = tomllib.loads((ROOT / "src/samvada/voices.lock").read_text(encoding="utf-8"))
     lines = ["# Voices in this bundle", "",
@@ -160,15 +177,30 @@ def voices_md(langs: list[str]) -> str:
     voices = tomllib.loads((ROOT / "src/samvada/voices.toml").read_text(encoding="utf-8"))
     lines += ["", "## Each voice's terms", ""]
     for lang in langs:
-        v = voices.get(lang, {})
+        base, _, kind = lang.partition("-")
+        v = voices.get(base, {})
+        v = v.get("fallback", {}) if kind == "kokoro" else v
         lines.append(f"- {lang}: {v.get('license', 'see its model card')}"
                      + (f" ({v['license_url']})" if v.get("license_url") else "")
                      + (f". Credit required: **{v['credit']}**" if v.get("credit") else ""))
     return "\n".join(lines) + "\n"
 
 
+def verify(launcher: Path, names: list[str], env: dict) -> bool:
+    """`voices verify` says "not installed; not verified" and exits 0 for a pack that is not
+    there: every named pack must say "verified"."""
+    r = subprocess.run([str(launcher), "voices", "verify", *names], env=env, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    print(r.stdout + r.stderr, end="")
+    said = {l.split(":", 1)[0]: l.split(":", 1)[1].strip() for l in r.stdout.splitlines() if ":" in l}
+    bad = [n for n in names if not said.get(n, "").startswith("verified")]
+    if bad:
+        print(f"bundle: not verified: {' '.join(bad)}")
+    return r.returncode == 0 and not bad
+
+
 def build(version: str, langs: list[str], out: Path, work: Path, cache: Path,
-          wheelhouse: Path | None = None) -> Path:
+          wheelhouse: Path | None = None, kokoro: bool = True) -> Path:
     name = f"samvada-{version}-{plat()}"
     archive = out / (f"{name}.zip" if WINDOWS else f"{name}.tar.gz")
     if archive.exists() or (out / name).exists():
@@ -191,6 +223,11 @@ def build(version: str, langs: list[str], out: Path, work: Path, cache: Path,
 
     run(["uv", "pip", "install", "--quiet", "--python", py, "--target", stage / "lib",
          "--no-deps", wheel])
+    extra = []
+    if WINDOWS and arch() == "x86_64":  # the picker's full screen (WINDOWS_CURSES)
+        run(["uv", "pip", "install", "--quiet", "--python", py, "--target", stage / "lib",
+             "--no-deps", "--only-binary", ":all:", WINDOWS_CURSES])
+        extra.append(WINDOWS_CURSES)
     (stage / "bin").mkdir()
     # lib/ on this Python's own path, relative, so the bundle can still be moved
     purelib = Path(subprocess.run([py, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
@@ -215,12 +252,21 @@ def build(version: str, langs: list[str], out: Path, work: Path, cache: Path,
         built = {w.name: sha256(w) for w in sorted(wheelhouse.glob("*.whl"))}
         print(f"bundle: wheelhouse {wheelhouse}: {', '.join(built) or 'empty'}")
     run([launcher, "voices", "add", *langs, "--engine", "always"], env=env)
-    run([launcher, "voices", "verify", *langs], env=env)
+    kpacks = kokoro_packs(langs) if kokoro else []
+    if kpacks:
+        run([launcher, "voices", "add", *[k.split("-")[0] for k in kpacks], "--kokoro",
+             "--engine", "always"], env=env)
+    if not verify(launcher, langs + kpacks, env):
+        sys.exit("bundle: the voices do not verify")
     shutil.rmtree(work / "state", ignore_errors=True)  # never ship a builder's state
 
-    (stage / "VOICES.md").write_text(voices_md(langs), encoding="utf-8")
+    (stage / "VOICES.md").write_text(voices_md(langs + kpacks), encoding="utf-8")
     info = {
         "name": name, "version": version, "platform": plat(), "languages": langs,
+        "packs": langs + kpacks, "engines": sorted(p.name for p in (stage / "engines").iterdir()
+                                                    if p.is_dir() and not p.name.startswith(".")),
+        # the profile it starts on (paths.bundle_profile); balanced = the package's own voices
+        "profile": "kokoro" if kpacks else "balanced", "extra_wheels": extra,
         "python": src.name, "source_commit": git_commit(), "compiled_wheels": built,
         "voices_lock_sha256": sha256(ROOT / "src/samvada/voices.lock"),
         "built": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "size_bytes": du(stage),
@@ -246,9 +292,13 @@ def build(version: str, langs: list[str], out: Path, work: Path, cache: Path,
     return archive
 
 
-def wav_seconds(path: Path) -> float:
+def wav_seconds(path: Path) -> tuple[float, int]:
     with wave.open(str(path)) as w:
-        return w.getnframes() / w.getframerate()
+        return w.getnframes() / w.getframerate(), w.getframerate()
+
+
+KOKORO_RATE = 24000  # Kokoro writes 24 kHz; every Piper voice of the bundle 22.05 kHz or less
+KOKORO_LANGS = ("en", "zh", "fr")  # what the profile `kokoro` gives to Kokoro
 
 
 def unpack(archive: Path, where: Path) -> Path:
@@ -261,16 +311,25 @@ def unpack(archive: Path, where: Path) -> Path:
     return next(p for p in where.iterdir() if p.is_dir())
 
 
-def check_clips(out: Path, langs: list[str], ok: bool) -> int:
+def check_clips(out: Path, langs: list[str], ok: bool, kokoro: bool = False) -> bool:
+    """Every language spoke more than half a second, and by the family expected: Kokoro for
+    en, zh and fr when `kokoro`, else Piper (told apart by the sample rate)."""
     for i, lang in enumerate(langs, 1):
         clip = out / f"{i}-{lang}.wav"
         if clip.is_file():
-            secs = wav_seconds(clip)
-            print(f"bundle test: {lang}: {clip.name} {secs:.2f}s of audio")
-            ok &= secs > 0.5
+            secs, rate = wav_seconds(clip)
+            family = "kokoro" if rate == KOKORO_RATE else "piper"
+            want = "kokoro" if kokoro and lang in KOKORO_LANGS else "piper"
+            print(f"bundle test: {out.name}: {lang}: {clip.name} {secs:.2f}s of audio, {rate} Hz"
+                  f" ({family}{'' if family == want else ', expected ' + want})")
+            ok &= secs > 0.5 and family == want
         else:
-            print(f"bundle test: {lang}: no clip")
+            print(f"bundle test: {out.name}: {lang}: no clip")
             ok = False
+    return ok
+
+
+def verdict(ok: bool, out: Path) -> int:
     print(f"bundle test: {'PASSED' if ok else 'FAILED'} (clips in {out})")
     return 0 if ok else 1
 
@@ -310,8 +369,13 @@ def test(archive: Path, langs: list[str], work: Path, local: bool) -> int:
     where = work / f"test-{time.strftime('%Y%m%d-%H%M%S')}"
     where.mkdir(parents=True)
     folder = unpack(archive, where)
+    info = json.loads((folder / "BUNDLE.json").read_text(encoding="utf-8"))
+    kokoro = info.get("profile") == "kokoro"  # two families: speak on each profile
     out = where / "out"
-    out.mkdir()
+    runs = ["default"] + (["balanced"] if kokoro else [])
+    for r in runs:
+        (out / r).mkdir(parents=True)
+    names = info.get("packs", langs)
     pairs = [x for l in langs for x in (l, TEST_TEXT[l])]
     if not local:
         engine = shutil.which("podman") or shutil.which("docker")
@@ -319,19 +383,26 @@ def test(archive: Path, langs: list[str], work: Path, local: bool) -> int:
             sys.exit("bundle test: needs podman or docker (or use --local)")
         if folder.joinpath("bin", "samvada").exists():
             folder.joinpath("bin", "samvada").chmod(0o755)
+        # every pack must say "verified" (verify passes a pack that is not there)
+        check = " ".join(f'grep -q "^{n}: verified" /tmp/v || exit 8;' for n in names)
+        speak = " && ".join(("" if r == "default" else f"SAMVADA_PROFILE={r} ")
+                            + f'/opt/samvada/bin/samvada speak --save /out/{r} "$@"' for r in runs)
         cmd = [engine, "run", "--rm", "--network", "none",
                "-v", f"{folder}:/opt/samvada:ro,Z", "-v", f"{out}:/out:Z",
                "-e", "HOME=/tmp", "debian:testing",
                "sh", "-c", 'command -v python3 && echo "python3 found: not a clean machine" && exit 9; '
-                           '/opt/samvada/bin/samvada voices verify && '
+                           f'/opt/samvada/bin/samvada voices verify {" ".join(names)} > /tmp/v; cat /tmp/v; {check} '
                            # an agent's hook: the bundle's python, no launcher, no folders set
                            '/opt/samvada/python/bin/python3 -s -m samvada voices verify && '
-                           '/opt/samvada/bin/samvada speak --save /out "$@"', "sh", *pairs]
+                           '/opt/samvada/bin/samvada profile && ' + speak, "sh", *pairs]
         t0 = time.perf_counter()
         r = subprocess.run(cmd)
         print(f"bundle test: container run took {time.perf_counter() - t0:.2f}s (verify and speak)")
         print(f"bundle test: container exit {r.returncode} (network none, no Python on the image)")
-        return check_clips(out, langs, r.returncode == 0)
+        ok = r.returncode == 0
+        for run_ in runs:
+            ok = check_clips(out / run_, langs, ok, kokoro and run_ == "default")
+        return verdict(ok, out)
     # local: no container here; cut the network for this process tree as far as a user can
     home = where / "home"
     home.mkdir()
@@ -348,16 +419,25 @@ def test(archive: Path, langs: list[str], work: Path, local: bool) -> int:
                           capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
     # platform.machine() is the OS's (Windows asks WMI); sysconfig is what python.exe was built for
     print(f"bundle test: the bundle's Python: {seen}")
-    r1 = subprocess.run([str(launcher), "voices", "verify", *langs], env=env)
-    r1 = agent_paths(folder, langs, env) if r1.returncode == 0 else r1
-    t0 = time.perf_counter()
-    r2 = subprocess.run([str(launcher), "speak", "--save", str(out), *pairs], env=env)
-    took = time.perf_counter() - t0
-    ok = r1.returncode == 0 and r2.returncode == 0
-    print(f"bundle test: local exit {r1.returncode}/{r2.returncode} (proxies closed, Hub offline)")
-    # wall clock of the whole speak call: start-up, model load and synthesis, every language
-    print(f"bundle test: speak took {took:.2f}s for {len(langs)} languages")
-    return check_clips(out, langs, ok)
+    ok = verify(launcher, names, env)
+    r1 = agent_paths(folder, langs, env) if ok else subprocess.CompletedProcess([], 1)
+    ok &= r1.returncode == 0
+    if WINDOWS:  # the picker's screen: curses where the bundle carries windows-curses
+        want = "windows-curses==" in " ".join(info.get("extra_wheels", []))
+        c = subprocess.run([str(python_exe(folder / "python")), "-s", "-c", "import curses"],
+                           env=env, capture_output=True)
+        print(f"bundle test: import curses: exit {c.returncode} (expected {0 if want else 'any'})")
+        ok &= c.returncode == 0 or not want
+    for run_ in runs:
+        t0 = time.perf_counter()
+        r2 = subprocess.run([str(launcher), "speak", "--save", str(out / run_), *pairs],
+                            env=env | ({} if run_ == "default" else {"SAMVADA_PROFILE": run_}))
+        took = time.perf_counter() - t0
+        print(f"bundle test: {run_}: local exit {r2.returncode} (proxies closed, Hub offline)")
+        # wall clock of the whole speak call: start-up, model load and synthesis, every language
+        print(f"bundle test: {run_}: speak took {took:.2f}s for {len(langs)} languages")
+        ok = check_clips(out / run_, langs, ok and r2.returncode == 0, kokoro and run_ == "default")
+    return verdict(ok, out)
 
 
 def main() -> int:
@@ -368,6 +448,7 @@ def main() -> int:
     ap.add_argument("--work", type=Path, default=SCRATCH / "work")
     ap.add_argument("--cache", type=Path, default=SCRATCH / "download-cache")
     ap.add_argument("--wheelhouse", type=Path, help="wheels compiled for this system (Windows arm64)")
+    ap.add_argument("--no-kokoro", action="store_true", help="Piper only: no Kokoro engine or models")
     ap.add_argument("--test", action="store_true", help="also test in a container with no network")
     ap.add_argument("--test-local", action="store_true", help="also test here, network cut by proxy")
     ap.add_argument("--test-only", type=Path, metavar="ARCHIVE", help="only test this archive")
@@ -378,7 +459,7 @@ def main() -> int:
         return test(a.test_only, langs, a.work, a.local)
     if not a.version:
         ap.error("a version is needed to build")
-    archive = build(a.version, langs, a.out, a.work, a.cache, a.wheelhouse)
+    archive = build(a.version, langs, a.out, a.work, a.cache, a.wheelhouse, kokoro=not a.no_kokoro)
     if a.test or a.test_local:
         return test(archive, langs, a.work, local=a.test_local)
     return 0

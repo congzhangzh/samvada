@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from samvada import paths
+from samvada import engines, paths
+from samvada.state import State
 from samvada.agents import setup
 
 
@@ -155,3 +156,25 @@ def test_the_git_bash_launcher_is_lf_and_uses_the_bundles_python():
     text = b.LAUNCHER_SH_WINDOWS
     assert text.startswith("#!/bin/sh\n") and "\r" not in text
     assert '"$here/python/python.exe" -s -m samvada "$@"' in text
+
+
+def test_a_bundle_starts_on_its_own_profile(bundle, tmp_path):
+    env = {"XDG_STATE_HOME": str(tmp_path / "state"), "XDG_CONFIG_HOME": str(tmp_path / "config")}
+    assert paths.bundle_profile() is None                           # BUNDLE.json names none
+    assert engines.active_profile(env) == ("balanced", "default")
+    (bundle / "BUNDLE.json").write_text('{"profile": "kokoro"}\n', encoding="utf-8")
+    assert paths.bundle_profile() == "kokoro"
+    assert engines.active_profile(env) == ("kokoro", "bundle")
+    st = State(paths.state_dir(env), "")
+    st.set_profile(False, "balanced")                               # the owner's switch wins
+    assert engines.active_profile(env) == ("balanced", "global")
+    st.reset_profile(False)
+    assert engines.active_profile(env) == ("kokoro", "bundle")
+    assert engines.active_profile({**env, "SAMVADA_PROFILE": "learn"}) == ("learn", "env")
+
+
+def test_a_broken_bundle_json_names_no_profile(bundle):
+    (bundle / "BUNDLE.json").write_text("[not json", encoding="utf-8")
+    assert paths.bundle_profile() is None
+    (bundle / "BUNDLE.json").write_text('["a list"]', encoding="utf-8")
+    assert paths.bundle_profile() is None

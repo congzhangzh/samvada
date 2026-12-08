@@ -16,6 +16,20 @@ def bundle_root() -> Path | None:
     return root if (root / "BUNDLE.json").is_file() else None
 
 
+def bundle_profile() -> str | None:
+    """The voice profile a standalone bundle starts on (BUNDLE.json's `profile`: `kokoro` for a
+    bundle that carries both families); None outside a bundle or when it names none."""
+    root = bundle_root()
+    if root is None:
+        return None
+    import json
+    try:
+        name = json.loads((root / "BUNDLE.json").read_text(encoding="utf-8")).get("profile")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return name if isinstance(name, str) and name else None
+
+
 def _xdg(env: Mapping[str, str], var: str, default: str) -> Path:
     value = env.get(var)
     return Path(value) if value else Path.home() / default
