@@ -9,8 +9,8 @@ Two voice families: Piper (the package's own voices, every language) and Kokoro 
 through the en model; its engine and full models, about 730 MB more). The bundle starts on the
 built-in profile `kokoro` (BUNDLE.json `profile`), so Kokoro speaks en, zh and fr and Piper is
 each one's fallback; `samvada profile use balanced` switches to Piper, `samvada voices pick`
-picks any voice (Windows x64: windows-curses in lib/ gives it the full screen; Windows arm64 has
-no wheel of it, and the picker asks by number there). --no-kokoro builds the Piper-only bundle.
+picks any voice (on Windows, windows-curses in lib/ gives it the full screen: PyPI's wheel on x64,
+build_wheels.py's on arm64). --no-kokoro builds the Piper-only bundle.
 
 Built on the system it is for, by a Python of that system: Linux x86_64 and arm64, macOS
 arm64, Windows x86_64 and arm64. The platform is the running Python's build (sysconfig), not
@@ -94,7 +94,8 @@ set "PYTHONUTF8=1"
 """
 
 # windows-curses: Python on Windows has no curses; the picker's screen needs it. PyPI has
-# wheels for win_amd64 only (no win_arm64, no sdist), so the arm64 bundle keeps the numbered prompt.
+# wheels for win_amd64 only (no win_arm64, no sdist): the arm64 bundle takes the one
+# build_wheels.py compiles from its git tag (--wheelhouse); without it, the numbered prompt.
 WINDOWS_CURSES = "windows-curses==2.4.2"
 
 TEST_TEXT = {"en": "Samvada speaks offline.", "zh": "Samvada 离线说话。",
@@ -224,10 +225,6 @@ def build(version: str, langs: list[str], out: Path, work: Path, cache: Path,
     run(["uv", "pip", "install", "--quiet", "--python", py, "--target", stage / "lib",
          "--no-deps", wheel])
     extra = []
-    if WINDOWS and arch() == "x86_64":  # the picker's full screen (WINDOWS_CURSES)
-        run(["uv", "pip", "install", "--quiet", "--python", py, "--target", stage / "lib",
-             "--no-deps", "--only-binary", ":all:", WINDOWS_CURSES])
-        extra.append(WINDOWS_CURSES)
     (stage / "bin").mkdir()
     # lib/ on this Python's own path, relative, so the bundle can still be moved
     purelib = Path(subprocess.run([py, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
@@ -251,6 +248,13 @@ def build(version: str, langs: list[str], out: Path, work: Path, cache: Path,
         env["UV_FIND_LINKS"] = str(wheelhouse.resolve())
         built = {w.name: sha256(w) for w in sorted(wheelhouse.glob("*.whl"))}
         print(f"bundle: wheelhouse {wheelhouse}: {', '.join(built) or 'empty'}")
+    curses_wheel = any(n.lower().startswith("windows_curses-") for n in built)
+    if WINDOWS and (arch() == "x86_64" or curses_wheel):  # the picker's full screen (WINDOWS_CURSES)
+        run(["uv", "pip", "install", "--quiet", "--python", py, "--target", stage / "lib",
+             "--no-deps", "--only-binary", ":all:", WINDOWS_CURSES], env=env)
+        extra.append(WINDOWS_CURSES)
+    elif WINDOWS:
+        print("bundle: no windows-curses wheel for this system: the picker asks by number")
     run([launcher, "voices", "add", *langs, "--engine", "always"], env=env)
     kpacks = kokoro_packs(langs) if kokoro else []
     if kpacks:

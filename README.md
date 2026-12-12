@@ -34,7 +34,8 @@ balanced` switches back. `samvada voices pick` picks any installed voice of eith
 arm64, macOS arm64, Windows x64 and ARM64; about 1.4 GB) hold their own Python, both voice
 families for every language with their engines, and the picker. A bundle starts on the
 `kokoro` profile; unpack it anywhere and run `bin/samvada` (`bin\samvada.cmd` on Windows).
-On Windows ARM64 the picker asks by number (no curses there); elsewhere it is a full screen.
+The picker is a full screen on every system (on Windows through windows-curses, compiled for
+ARM64 in the release pipeline).
 
 Each language's voice is one wheel on samvada's GitHub release `voices-<version>` (en 106 MB,
 zh 172, ja 38, fr 58; the Kokoro fallback, `--kokoro`: en 327 MB, zh 341 MB). `samvada voices add` downloads it, checks it against the sha256 Samvada
