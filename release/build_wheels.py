@@ -1,4 +1,4 @@
-"""Compile the engine packages that PyPI has no wheel for on this system (DESIGN 8.2).
+r"""Compile the engine packages that PyPI has no wheel for on this system (DESIGN 8.2).
 
     uv run python release/build_wheels.py [--out DIR] [--work DIR] [--src DIR] [PACKAGE ...]
 
@@ -74,17 +74,31 @@ MSVC_SHIM = """/* samvada release/build_wheels.py: see MSVC_SHIM there */
 """
 NEEDS_SHIM = {"piper-tts"}
 
+# piper-tts links espeak-ng's ucd.lib at a single-configuration path (its CMakeLists.txt:
+# .../ucd-tools/ucd.lib). Its build needs scikit-build unpinned, and the release of it pip
+# takes today hands the build to scikit-build-core, which on Windows picks the Visual Studio
+# generator unless CMAKE_GENERATOR says otherwise; Visual Studio puts the library in a
+# per-configuration Release\ folder, and the link fails (LNK1181, 20261212.1's dry run). Ninja
+# (in piper-tts's own build requirements) is single-configuration, as the November build was;
+# the espeak-ng external project inherits the generator. MSVC's ARM64 cl is first on PATH.
+NEEDS_NINJA = {"piper-tts"}
+
 
 def build_env(name: str, work: Path) -> dict[str, str] | None:
-    """The environment for building `name`: on Windows, piper-tts gets MSVC_SHIM forced in."""
-    if not (bundle.WINDOWS and name in NEEDS_SHIM):
+    """The environment for building `name`: on Windows, piper-tts gets MSVC_SHIM forced in and
+    the Ninja generator (NEEDS_NINJA)."""
+    if not (bundle.WINDOWS and name in NEEDS_SHIM | NEEDS_NINJA):
         return None
-    shim = work / "msvc-has-include-next.h"
-    shim.parent.mkdir(parents=True, exist_ok=True)
-    shim.write_text(MSVC_SHIM, encoding="utf-8")
     env = dict(os.environ)
-    env["CL"] = f"/FI{shim} {env.get('CL', '')}".strip()
-    print(f"build_wheels: {name}: CL={env['CL']}", flush=True)
+    if name in NEEDS_SHIM:
+        shim = work / "msvc-has-include-next.h"
+        shim.parent.mkdir(parents=True, exist_ok=True)
+        shim.write_text(MSVC_SHIM, encoding="utf-8")
+        env["CL"] = f"/FI{shim} {env.get('CL', '')}".strip()
+        print(f"build_wheels: {name}: CL={env['CL']}", flush=True)
+    if name in NEEDS_NINJA:
+        env["CMAKE_GENERATOR"] = "Ninja"
+        print(f"build_wheels: {name}: CMAKE_GENERATOR=Ninja", flush=True)
     return env
 
 
