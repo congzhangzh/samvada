@@ -27,6 +27,7 @@ import argparse
 import os
 import re
 import sys
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -83,6 +84,26 @@ NEEDS_SHIM = {"piper-tts"}
 # the espeak-ng external project inherits the generator. MSVC's ARM64 cl is first on PATH.
 NEEDS_NINJA = {"piper-tts"}
 
+# piper-tts's setup.py lists espeak-ng-data's files (a glob of src/piper/espeak-ng-data) when
+# it is imported, before CMake runs; CMake makes that folder (its copy_espeak_ng_data target).
+# From a fresh checkout the glob finds nothing and the wheel has no espeak-ng-data: espeak-ng
+# then falls back to the path compiled into espeakbridge, inside the build tree, so it speaks
+# on the machine that built it and nowhere else (20261212.3: the dry run compiled and passed,
+# the tag run took the same wheel from the cache onto a clean runner and Piper en/fr failed).
+# A first build makes the folder; the second, the real one, packs it.
+PREBUILD = {"piper-tts": "src/piper/espeak-ng-data"}
+# A file each wheel must hold, or it is refused (also a cached one).
+MUST_HOLD = {"piper-tts": "piper/espeak-ng-data/phontab"}
+
+
+def missing(name: str, wheel: Path) -> str | None:
+    """What `wheel` lacks of MUST_HOLD, or None."""
+    want = MUST_HOLD.get(name)
+    if want is None:
+        return None
+    with zipfile.ZipFile(wheel) as z:
+        return None if want in z.namelist() else want
+
 
 def build_env(name: str, work: Path) -> dict[str, str] | None:
     """The environment for building `name`: on Windows, piper-tts gets MSVC_SHIM forced in and
@@ -121,6 +142,8 @@ def main() -> int:
         have = [w for w in a.out.glob("*.whl")
                 if w.name.lower().startswith(f"{name.replace('-', '_')}-{version}-".lower())]
         if have:
+            if lack := missing(name, have[0]):
+                sys.exit(f"build_wheels: {have[0].name} (cached) has no {lack}: refused; build it again")
             print(f"build_wheels: {name}=={version}: {have[0].name} (cached)")
             continue
         if name in SOURCES:
@@ -130,8 +153,21 @@ def main() -> int:
             spec = checkout(repo, commit, (a.src or a.work / "src") / name)
         else:
             spec = f"{name}=={version}"
+        env = build_env(name, a.work)
+        made = PREBUILD.get(name)
+        if made and isinstance(spec, Path) and not (spec / made).is_dir():
+            print(f"build_wheels: {name}: a first build, to make {made}", flush=True)
+            bundle.run([py, "-m", "pip", "wheel", "--no-deps", "--no-binary", name,
+                        "--wheel-dir", a.work / "first-build", spec], env=env)
+            if not (spec / made).is_dir():
+                sys.exit(f"build_wheels: {name}: the first build did not make {made}")
         bundle.run([py, "-m", "pip", "wheel", "--no-deps", "--no-binary", name,
-                    "--wheel-dir", a.out, spec], env=build_env(name, a.work))
+                    "--wheel-dir", a.out, spec], env=env)
+        built = [w for w in a.out.glob("*.whl")
+                 if w.name.lower().startswith(f"{name.replace('-', '_')}-{version}-".lower())]
+        for w in built:
+            if lack := missing(name, w):
+                sys.exit(f"build_wheels: {w.name} has no {lack}: refused")
     bad = [w.name for w in a.out.glob("*.whl") if w.name.endswith("-none-any.whl")]
     if bad:
         sys.exit(f"build_wheels: built without native code (refused): {', '.join(bad)}")
