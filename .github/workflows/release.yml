@@ -196,6 +196,14 @@ jobs:
           rustc -vV | Select-String host
           uv run --python ${{ matrix.python }} python release/build_wheels.py --src C:\s `
             --out "$env:SAMVADA_BUILD_DIR/wheelhouse"
+      # the picker's screen: windows-curses has no arm64 wheel on PyPI; compiled on every run,
+      # outside build_wheels.py so the cached engine wheels keep their key
+      - if: matrix.wheels
+        shell: pwsh
+        run: |
+          $env:TEMP = "C:\t"; $env:TMP = "C:\t"
+          uv run --python ${{ matrix.python }} python release/build_curses.py --src C:\c `
+            --out "$env:SAMVADA_BUILD_DIR/wheelhouse"
       - env:
           WHEELHOUSE: ${{ matrix.wheels && format('--wheelhouse={0}/samvada-build/wheelhouse', runner.temp) || '' }}
         run: |

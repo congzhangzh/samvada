@@ -1,18 +1,15 @@
-r"""Compile the engine packages that PyPI has no wheel for on this system (DESIGN 8.2).
+"""Compile the engine packages that PyPI has no wheel for on this system (DESIGN 8.2).
 
     uv run python release/build_wheels.py [--out DIR] [--work DIR] [--src DIR] [PACKAGE ...]
 
 On Windows arm64, piper-tts (C, links espeak-ng), pyopenjtalk-plus (C++, OpenJTalk) and
-sudachipy (Rust) publish only sources, and windows-curses (C, PDCurses: the picker's screen)
-publishes not even those (its wheels are win32/win_amd64 only). This builds each at the version
-pinned in src/samvada/locks/ (windows-curses: bundle.WINDOWS_CURSES), for a standalone CPython of the same system and arch as the Python that
+sudachipy (Rust) publish only sources. This builds each at the version pinned in
+src/samvada/locks/, for a standalone CPython of the same system and arch as the Python that
 runs this (bundle.python_request), and puts the wheels in --out for `bundle.py --wheelhouse`.
 
 Each comes from its sdist, except where the sdist cannot build the native part (SOURCES: the
 piper-tts sdist has no CMakeLists.txt and no espeakbridge.c, so it would make a pure-Python
-wheel without espeak-ng; it is built from upstream git at the release tag's commit instead;
-windows-curses has no sdist at all: its git tag, with the PDCurses submodule at its pinned
-commit, PDCurses compiled first with nmake as upstream's build-wheels.bat does).
+wheel without espeak-ng; it is built from upstream git at the release tag's commit instead).
 A wheel tagged none-any is refused: every package here has native code.
 
 Windows keeps paths under 260 characters (MAX_PATH): CMake's try-compile objects under pip's
@@ -29,31 +26,19 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bundle  # noqa: E402  (the same Python choice and helpers as the bundle)
 
-DEFAULT = ["piper-tts", "pyopenjtalk-plus", "sudachipy", "windows-curses"]
+DEFAULT = ["piper-tts", "pyopenjtalk-plus", "sudachipy"]
 
 # name -> (version it must be, git repo, commit); the commit is the one the version's tag points at
 SOURCES = {
     # tag v1.8.0 (its CMakeLists pins espeak-ng 724808c)
     "piper-tts": ("1.8.0", "https://github.com/OHF-voice/piper1-gpl", "639388b6317fc4731e91d53da42aea68fd4166ff"),
-    # tag v2.4.2
-    "windows-curses": ("2.4.2", "https://github.com/zephyrproject-rtos/windows-curses",
-                       "d08ac00b1d16b4dac2f8db9c2b41da01f9130ada"),
 }
-
-# name -> {submodule path: the commit the tag's tree records for it}; checked after the update
-SUBMODULES = {
-    "windows-curses": {"PDCurses": "5c62af03e9a05e3a3ae8c8354c1234b772dcf4b0"},
-}
-
-# Pins that live outside src/samvada/locks/ (not an engine: the bundle's own lib/)
-EXTRA_PINS = {"windows-curses": bundle.WINDOWS_CURSES.split("==", 1)[1]}
 
 
 def checkout(repo: str, commit: str, where: Path) -> Path:
@@ -67,29 +52,7 @@ def checkout(repo: str, commit: str, where: Path) -> Path:
     return where
 
 
-def submodules(name: str, where: Path) -> None:
-    """The submodules at the commits the tag records, each checked."""
-    for path, commit in SUBMODULES.get(name, {}).items():
-        bundle.run(["git", "-C", where, "submodule", "update", "--init", "--force", "--", path])
-        head = bundle.run(["git", "-C", where / path, "rev-parse", "HEAD"], capture_output=True,
-                          text=True, encoding="utf-8", errors="replace").stdout.strip()
-        if head != commit:
-            sys.exit(f"build_wheels: {name}: submodule {path} is at {head}, not {commit}")
-
-
-def prebuild(name: str, where: Path) -> None:
-    """What a package's setup.py expects built before it runs: windows-curses links PDCurses'
-    static library (PDCurses/wincon/pdcurses.lib), wide and UTF-8, as build-wheels.bat makes
-    it. The Makefile names no machine: MSVC's ARM64 cl (first on PATH) makes ARM64 objects."""
-    if name == "windows-curses":
-        wincon = where / "PDCurses" / "wincon"
-        subprocess.run(["nmake", "-nologo", "-f", "Makefile.vc", "clean"], cwd=wincon)  # may find nothing
-        bundle.run(["nmake", "-nologo", "-f", "Makefile.vc", "WIDE=y", "UTF8=y"], cwd=wincon)
-
-
 def pinned(name: str) -> str:
-    if name in EXTRA_PINS:
-        return EXTRA_PINS[name]
     for lock in sorted((bundle.ROOT / "src/samvada/locks").glob("*.txt")):
         for line in lock.read_text(encoding="utf-8").splitlines():
             m = re.match(rf"^{re.escape(name)}==([^\s;]+)", line, re.I)
@@ -151,8 +114,6 @@ def main() -> int:
             if want != version:
                 sys.exit(f"build_wheels: {name} is locked at {version}, SOURCES has {want}: update both")
             spec = checkout(repo, commit, (a.src or a.work / "src") / name)
-            submodules(name, spec)
-            prebuild(name, spec)
         else:
             spec = f"{name}=={version}"
         bundle.run([py, "-m", "pip", "wheel", "--no-deps", "--no-binary", name,
