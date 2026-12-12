@@ -11,9 +11,9 @@ runs this. The wheel goes in --out, the same wheelhouse build_wheels.py fills, f
 `bundle.py --wheelhouse`. The pin is bundle.WINDOWS_CURSES.
 
 A separate script, not a package in build_wheels.py: the release pipeline caches the engine
-wheels on build_wheels.py's own hash, and a fresh piper-tts compile does not link on today's
-runner (espeak-ng's ucd.lib lands in a per-configuration Release\ folder); this one is small
-and is compiled on every run.
+wheels on build_wheels.py's own hash, so a change here never forces the engines (piper-tts with
+espeak-ng, OpenJTalk, sudachipy's Rust) to compile again; this one is small and is compiled on
+every run.
 
 Needs MSVC with the ARM64 tools first on PATH (not Git Bash), nmake, git. Network is used here,
 never in the bundle.
