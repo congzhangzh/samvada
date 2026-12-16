@@ -9,8 +9,7 @@ Two voice families: Piper (the package's own voices, every language) and Kokoro 
 through the en model; its engine and full models, about 730 MB more). The bundle starts on the
 built-in profile `kokoro` (BUNDLE.json `profile`), so Kokoro speaks en, zh and fr and Piper is
 each one's fallback; `samvada profile use balanced` switches to Piper, `samvada voices pick`
-picks any voice (on Windows, windows-curses in lib/ gives it the full screen: PyPI's wheel on x64,
-build_curses.py's on arm64). --no-kokoro builds the Piper-only bundle.
+picks any voice. --no-kokoro builds the Piper-only bundle.
 
 Built on the system it is for, by a Python of that system: Linux x86_64 and arm64, macOS
 arm64, Windows x86_64 and arm64. The platform is the running Python's build (sysconfig), not
@@ -93,10 +92,32 @@ set "PYTHONUTF8=1"
 "%HERE%\\python\\python.exe" -s -m samvada %*
 """
 
-# windows-curses: Python on Windows has no curses; the picker's screen needs it. PyPI has
-# wheels for win_amd64 only (no win_arm64, no sdist): the arm64 bundle takes the one
-# release/build_curses.py compiles from its git tag (--wheelhouse); without it, the numbered prompt.
-WINDOWS_CURSES = "windows-curses==2.4.2"
+# The bundle test on Windows: the real picker in a console of its own, keys put in its input
+# (down, up, q); exit 0 only when it drew the full screen and q ended it.
+PICKER_CHECK = """
+import ctypes, sys
+from samvada import cli, screen
+drawn = []
+refresh = screen.Screen.refresh
+def counted(self):
+    drawn.append(any(c[0].strip() for row in self.grid for c in row))
+    refresh(self)
+screen.Screen.refresh = counted
+opened = screen.Console.open
+def with_keys(self):
+    opened(self)
+    keys = [(0x28, 0), (0x26, 0), (0x51, ord("q"))]
+    records = (self.Record * len(keys))()
+    for r, (vk, char) in zip(records, keys):
+        r.type = 1
+        r.event.key.down, r.event.key.repeat, r.event.key.vk, r.event.key.char = 1, 1, vk, char
+    n = self.w.DWORD()
+    self.k.WriteConsoleInputW.argtypes = self.k.ReadConsoleInputW.argtypes
+    assert self.k.WriteConsoleInputW(self.inp, records, len(keys), ctypes.byref(n)) and n.value == len(keys)
+screen.Console.open = with_keys
+code = cli.main(["voices", "pick"])
+sys.exit(code or (0 if len(drawn) >= 3 and all(drawn) else 3))
+"""
 
 TEST_TEXT = {"en": "Samvada speaks offline.", "zh": "Samvada 离线说话。",
              "ja": "サンヴァーダはオフラインで話します。", "fr": "Samvada parle hors ligne."}
@@ -224,7 +245,6 @@ def build(version: str, langs: list[str], out: Path, work: Path, cache: Path,
 
     run(["uv", "pip", "install", "--quiet", "--python", py, "--target", stage / "lib",
          "--no-deps", wheel])
-    extra = []
     (stage / "bin").mkdir()
     # lib/ on this Python's own path, relative, so the bundle can still be moved
     purelib = Path(subprocess.run([py, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
@@ -248,14 +268,7 @@ def build(version: str, langs: list[str], out: Path, work: Path, cache: Path,
         env["UV_FIND_LINKS"] = str(wheelhouse.resolve())
         built = {w.name: sha256(w) for w in sorted(wheelhouse.glob("*.whl"))}
         print(f"bundle: wheelhouse {wheelhouse}: {', '.join(built) or 'empty'}")
-    curses_wheel = any(n.lower().startswith("windows_curses-") for n in built)
-    if WINDOWS and (arch() == "x86_64" or curses_wheel):  # the picker's full screen (WINDOWS_CURSES)
-        run(["uv", "pip", "install", "--quiet", "--python", py, "--target", stage / "lib",
-             "--no-deps", "--only-binary", ":all:", WINDOWS_CURSES], env=env)
-        extra.append(WINDOWS_CURSES)
-    elif WINDOWS:
-        print("bundle: no windows-curses wheel for this system: the picker asks by number")
-    run([launcher, "voices", "add", *langs, "--engine", "always"], env=env)
+    run([launcher, "voices", "add", *langs, "--piper", "--engine", "always"], env=env)
     kpacks = kokoro_packs(langs) if kokoro else []
     if kpacks:
         run([launcher, "voices", "add", *[k.split("-")[0] for k in kpacks], "--kokoro",
@@ -270,7 +283,7 @@ def build(version: str, langs: list[str], out: Path, work: Path, cache: Path,
         "packs": langs + kpacks, "engines": sorted(p.name for p in (stage / "engines").iterdir()
                                                     if p.is_dir() and not p.name.startswith(".")),
         # the profile it starts on (paths.bundle_profile); balanced = the package's own voices
-        "profile": "kokoro" if kpacks else "balanced", "extra_wheels": extra,
+        "profile": "kokoro" if kpacks else "balanced",
         "python": src.name, "source_commit": git_commit(), "compiled_wheels": built,
         "voices_lock_sha256": sha256(ROOT / "src/samvada/voices.lock"),
         "built": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "size_bytes": du(stage),
@@ -426,12 +439,14 @@ def test(archive: Path, langs: list[str], work: Path, local: bool) -> int:
     ok = verify(launcher, names, env)
     r1 = agent_paths(folder, langs, env) if ok else subprocess.CompletedProcess([], 1)
     ok &= r1.returncode == 0
-    if WINDOWS:  # the picker's screen: curses where the bundle carries windows-curses
-        want = "windows-curses==" in " ".join(info.get("extra_wheels", []))
-        c = subprocess.run([str(python_exe(folder / "python")), "-s", "-c", "import curses"],
-                           env=env, capture_output=True)
-        print(f"bundle test: import curses: exit {c.returncode} (expected {0 if want else 'any'})")
-        ok &= c.returncode == 0 or not want
+    if WINDOWS:  # the picker's full screen (samvada/screen.py), in a real console
+        try:
+            code = subprocess.run([str(python_exe(folder / "python")), "-s", "-c", PICKER_CHECK], timeout=60,
+                                  env=env, creationflags=subprocess.CREATE_NEW_CONSOLE).returncode
+        except subprocess.TimeoutExpired:
+            code = "none in 60 s"
+        print(f"bundle test: voices pick, full screen, keys down up q: exit {code}")
+        ok &= code == 0
     for run_ in runs:
         t0 = time.perf_counter()
         r2 = subprocess.run([str(launcher), "speak", "--save", str(out / run_), *pairs],

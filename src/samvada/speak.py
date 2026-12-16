@@ -40,7 +40,7 @@ def from_package(voice: Voice, env: Mapping[str, str]) -> Path | None:
         return None
     say(f"{voice.lang}: voice installed from {pkg.name} {pkg.version} into {home}")
     if not engines.can_run(engines.engine_where(voice.engine, env)):
-        say(f"{voice.lang}: engine {voice.engine} is not installed: samvada voices add {voice.lang}")
+        say(f"{voice.lang}: engine {voice.engine} is not installed: {engines.refresh_cmd(voice.engine, voice.lang)}")
     return engines.voice_home(voice, [home])
 
 
@@ -52,7 +52,7 @@ def _why_not(voice: engines.Voice, home: Path | None, env: Mapping[str, str]) ->
     if where == "broken":
         return f"engine made for another Python ({engines.refresh_cmd(voice.engine, voice.lang)})"
     if not engines.can_run(where):
-        return f"engine not installed (samvada voices add {voice.lang})"
+        return f"engine not installed ({engines.refresh_cmd(voice.engine, voice.lang)})"
     return "failed"
 
 

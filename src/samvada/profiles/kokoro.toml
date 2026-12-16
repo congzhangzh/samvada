@@ -1,9 +1,9 @@
 # Profile kokoro: Kokoro speaks English, Chinese and French; Japanese keeps Piper Plus. Piper,
-# the package's own voice, becomes each language's fallback. The standalone bundle carries
-# both families and starts on this profile; `samvada profile use balanced` switches to Piper,
-# `samvada voices pick` picks any installed voice. A voice whose model or engine is not
-# installed here is left out, and the package's own voice speaks
-# (`samvada voices add en zh --kokoro` installs Kokoro).
+# the package's own voice, becomes each language's fallback. This is the default profile;
+# `samvada profile use balanced` switches to Piper, `samvada voices pick` picks any installed
+# voice. A voice whose model or engine is not installed here is left out, and the package's
+# own voice speaks (`samvada voices add en zh` installs Kokoro). `samvada voices add` also
+# reads this file: a language's model here says which pack it gets.
 
 [en]
 engine = "kokoro"

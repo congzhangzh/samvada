@@ -76,12 +76,16 @@ extra (`pip install 'samvada[online]'`); `samvada online <mode>` says when it is
 
 ```bash
 samvada voices                 # installed where, size, engine
-samvada voices add ja fr       # download (pinned, checksummed), install, and the engine if missing
+samvada voices add ja fr       # download (pinned, checksummed), install, and the engine if missing:
+                               #   Kokoro for en, zh, fr (--piper: the smaller Piper), Piper Plus for ja
+samvada voices pick            # the owner chooses a voice for each language, from every engine
+samvada profile use balanced   # Piper speaks first; `use kokoro`: Kokoro first (the default)
 samvada voices verify          # check the installed files against voices.lock
 ```
 
 A language without a pack is skipped (offline) with "no voice pack". Suggest `samvada voices
-add <lang>` once; do not install on your own: it downloads tens to hundreds of MB.
+add <lang>` once; do not install on your own: it downloads tens to hundreds of MB (Kokoro
+about 330 MB a pack).
 
 ## The table and its IPA row
 

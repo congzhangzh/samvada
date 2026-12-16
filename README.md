@@ -3,8 +3,8 @@
 **A voice for AI agents, offline first.** The agent decides what to say; Samvada decides
 whether, where and how it is heard. *Samvada* (संवाद, *saṃvāda*) means dialogue.
 
-- **Offline first.** Local voices (Piper) for English, Chinese, Japanese and French, each a
-  pack you add once. Online voices (edge-tts) are **off by default**, so your text never leaves
+- **Offline first.** Local voices (Kokoro, Piper) for English, Chinese, Japanese and French,
+  each a pack you add once. Online voices (edge-tts) are **off by default**, so your text never leaves
   the machine unless you turn them on.
 - **Plays only where you are.** Silent when the screen is locked, when you are muted, or when
   your last input came from your phone instead of this desk. Silence is never an error.
@@ -20,27 +20,33 @@ Status: alpha. Linux (GNOME) is the tested platform.
 ```bash
 uv tool install samvada          # or: pip install samvada
 samvada voices add en zh ja fr   # once, the languages you want: each voice and its engine
-samvada voices add en zh --kokoro   # optional: Kokoro, the fallback for en and zh (full models)
+samvada voices add en zh --piper   # optional: the smaller Piper voices, Kokoro's fallback
+samvada voices pick              # optional: listen, and choose each language's voice
 ```
 
-English and Chinese have a second voice, **Kokoro** (Apache-2.0, full fp32 models: en 354 MB,
-zh 379 MB, and its engine). It is installed only with `--kokoro`, and speaks when the Piper
-voice is missing or fails (`samvada status` shows each language's order). To make it your
-default, `samvada profile use kokoro`: Kokoro speaks en, zh and fr (fr through the en model's
-`ff_siwis`) wherever it is installed, and Piper becomes the fallback; `samvada profile use
-balanced` switches back. `samvada voices pick` picks any installed voice of either family.
+English, Chinese and French speak with **Kokoro** (Apache-2.0, full fp32 models: en 354 MB, zh
+379 MB, fr inside en's, and its engine), the best sound here; Japanese with Piper Plus. Short of
+disk or bandwidth, `--piper` installs **Piper** for them instead; with both installed, Piper
+speaks when Kokoro fails (`samvada status` shows each language's order).
+
+`samvada voices pick` picks any installed voice of either family, in a full screen with keys and
+mouse on Linux, macOS and Windows (10 and later, x64 and ARM64; nothing more to install). `samvada profile use balanced`
+puts Piper first for every language, `samvada profile use kokoro` puts Kokoro back.
+
+**Upgrading?** Nothing is downloaded by itself. Where Kokoro is already installed it now speaks
+first, unless you chose voices of your own: those stay. Where only Piper is, Piper keeps
+speaking until you run `samvada voices add en zh`.
 
 **Offline, no Python needed:** the standalone bundles on each GitHub release (Linux x86_64 and
 arm64, macOS arm64, Windows x64 and ARM64; about 1.4 GB) hold their own Python, both voice
 families for every language with their engines, and the picker. A bundle starts on the
 `kokoro` profile; unpack it anywhere and run `bin/samvada` (`bin\samvada.cmd` on Windows).
-The picker is a full screen on every system (on Windows through windows-curses, compiled for
-ARM64 in the release pipeline).
 
-Each language's voice is one wheel on samvada's GitHub release `voices-<version>` (en 106 MB,
-zh 172, ja 38, fr 58; the Kokoro fallback, `--kokoro`: en 327 MB, zh 341 MB). `samvada voices add` downloads it, checks it against the sha256 Samvada
-pins, and installs every file only after checking it against `voices.lock`; if GitHub fails, it
-takes the same files from Hugging Face one by one. `SAMVADA_VOICES_URL` points it at a mirror
+Each voice pack is one wheel on samvada's GitHub release `voices-<version>` (Kokoro: en, which
+fr shares, 327 MB, zh 341; Piper Plus: ja 38; Piper: en 106, zh 172, fr 58). `samvada voices
+add` downloads it, checks it against the sha256 Samvada pins, and installs every file only after
+checking it against `voices.lock`; if GitHub fails, it takes the same files from Hugging Face one
+by one. `SAMVADA_VOICES_URL` points it at a mirror
 of the release. A wheel can also be installed with pip (`pip install <its URL>`); `samvada`
 then takes the voice from it with no network.
 
@@ -95,7 +101,7 @@ names, and run `samvada voices add en zh --from <folder>`: each file is found by
 sha256, and checked against the lock again; nothing goes to the network. A pack with a file
 missing installs nothing and lists that file's URLs.
 
-**Hand your voices to another machine or person.** `samvada voices pack en zh --kokoro -o v.zip`
+**Hand your voices to another machine or person.** `samvada voices pack en zh -o v.zip`
 writes the installed packs into one zip (stored, not compressed: the models are compressed
 already), with a manifest and `LICENSES.md`, the terms of each voice. On the other side,
 `samvada voices add --from v.zip` installs every pack in it with no network (or name the

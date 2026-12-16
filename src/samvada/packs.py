@@ -215,6 +215,14 @@ def _hf_refs(home: Path, files: list[File]) -> None:
             ref.write_text(parts[4], encoding="utf-8")
 
 
+def kokoro_pack(lang: str, lock: Lock) -> str | None:
+    """The pack with the voice the built-in profile `kokoro` gives this language (fr speaks
+    with en's model, so its pack is en-kokoro), or None: Kokoro does not speak it here."""
+    profile = resources.files("samvada").joinpath("profiles", "kokoro.toml")
+    model = tomllib.loads(profile.read_text(encoding="utf-8")).get(lang, {}).get("model")
+    return next((f.pack for f in lock.files if f.dest == model), None)
+
+
 def from_package(lang: str, lock: Lock, env: Mapping[str, str]) -> voicepkg.Package | None:
     """The installed voice package that holds every file of this pack, or None."""
     pkg = voicepkg.find(lang, env)

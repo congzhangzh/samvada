@@ -145,18 +145,19 @@ class State:
 
     def profile(self, env: Mapping[str, str] = os.environ) -> Setting:
         """The voice profile in force: $SAMVADA_PROFILE, else session, else global, else the
-        standalone bundle's own (BUNDLE.json: `kokoro`), else `balanced` (the package's own
-        defaults, what a release ships)."""
+        standalone bundle's own (BUNDLE.json), else `kokoro` (Kokoro where it is installed,
+        Piper elsewhere); but `balanced` when the owner's own picks are in it, made while it
+        was the default: a new version never drops them."""
         if env.get("SAMVADA_PROFILE"):
             return Setting(env["SAMVADA_PROFILE"], "env")
         for scope, d in self._dirs():
             value = (_read(d / "profile") or "").strip()
             if value:
                 return Setting(value, scope)
-        from .paths import bundle_profile
+        from .paths import bundle_profile, profile_file
         if name := bundle_profile():
             return Setting(name, "bundle")
-        return Setting("balanced", "default")
+        return Setting("balanced" if profile_file("balanced", env).is_file() else "kokoro", "default")
 
     # -- online mode -------------------------------------------------------------------
     def set_online(self, session: bool, mode: str) -> None:

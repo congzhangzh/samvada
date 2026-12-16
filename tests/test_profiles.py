@@ -67,13 +67,13 @@ def learn_files(env, engine: bool = True) -> None:
             z.writestr(f"{v}.npy", "x")
 
 
-def test_balanced_is_the_default_and_needs_nothing(env):
-    assert engines.active_profile(full(env)) == ("balanced", "default")
+def test_kokoro_is_the_default_and_needs_nothing(env):
+    assert engines.active_profile(full(env)) == ("kokoro", "default")
     v = engines.load_voices(env=full(env))
     assert v["en"].model == "en_US-lessac-high.onnx" and set(v["en"].origin.values()) == {"default"}
     r = env.run("profile")
-    assert r.returncode == 0 and "profile: balanced (default)" in r.stdout
-    assert "● balanced" in r.stdout and "learn" not in r.stdout   # nothing of anyone's ships
+    assert r.returncode == 0 and "profile: kokoro (default)" in r.stdout
+    assert "● kokoro" in r.stdout and "learn" not in r.stdout   # nothing of anyone's ships
 
 
 def test_learn_uses_what_is_installed_and_leaves_out_the_rest(env):
@@ -174,3 +174,43 @@ def test_the_kokoro_profile_without_kokoro_installed_is_piper(env):
     env.run("profile", "use", "kokoro")
     v = engines.load_voices(env=full(env))
     assert {l: v[l].engine for l in ("en", "zh", "fr")} == {"en": "piper", "zh": "piper", "fr": "piper"}
+
+
+def test_kokoro_speaks_by_default_where_it_is_installed(env):
+    learn_files(env)
+    v = engines.load_voices(env=full(env))
+    assert (v["en"].engine, v["en"].fallback.engine) == ("kokoro", "piper")
+    assert v["fr"].engine == "kokoro" and v["ja"].engine == "piper-plus"
+
+
+def test_picks_made_while_balanced_was_the_default_stay(env):
+    learn_files(env)                    # Kokoro is here too, and would speak otherwise
+    (env.voices / "en_US-amy-medium.onnx").write_text("m", encoding="utf-8")
+    d = cfg(env) / "profiles"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "balanced.toml").write_text('[en]\nmodel = "en_US-amy-medium.onnx"\n', encoding="utf-8")
+    assert engines.active_profile(full(env)) == ("balanced", "default")
+    v = engines.load_voices(env=full(env))["en"]
+    assert (v.engine, v.model) == ("piper", "en_US-amy-medium.onnx")
+    env.run("profile", "use", "kokoro")                 # the owner's word still wins
+    assert engines.active_profile(full(env)) == ("kokoro", "global")
+
+
+def test_a_piper_model_named_without_its_engine_stays_piper(env):
+    learn_files(env)
+    cfg(env).mkdir(parents=True, exist_ok=True)
+    (env.voices / "en_US-amy-medium.onnx").write_text("m", encoding="utf-8")
+    own = cfg(env) / "voices.local.toml"
+    own.write_text('[en]\nmodel = "en_US-amy-medium.onnx"\n', encoding="utf-8")
+    v = engines.load_voices(env=full(env))["en"]
+    assert (v.engine, v.model, v.style) == ("piper", "en_US-amy-medium.onnx", "")
+    own.write_text('[en]\nmodel = "kokoro/v1.0/kokoro-v1.0.onnx"\nstyle = "af_bella"\n', encoding="utf-8")
+    v = engines.load_voices(env=full(env))["en"]
+    assert (v.engine, v.style) == ("kokoro", "af_bella")
+
+
+def test_the_hints_name_the_right_family():
+    assert engines.refresh_cmd("kokoro", "en") == "samvada voices add en"
+    assert engines.refresh_cmd("kokoro", "fr") == "samvada voices add fr"
+    assert engines.refresh_cmd("piper", "en") == "samvada voices add en --piper"
+    assert engines.refresh_cmd("piper-plus", "ja") == "samvada voices add ja"

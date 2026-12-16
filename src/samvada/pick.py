@@ -498,10 +498,18 @@ BUTTONS = (("listen", "▶ listen"), ("stop", "■ stop"), ("use", "✓ use"), (
            ("prev", "◀"), ("next", "▶"), ("quit", "✕ quit"))
 
 
+def _curses():
+    """curses; on Windows, whose Python has none, the same on its console (screen.py)."""
+    if sys.platform == "win32":
+        from . import screen
+        return screen
+    import curses
+    return curses
+
+
 def _tui(voices: dict[str, engines.Voice], langs: list[str], lists: dict[str, list[Candidate]],
          env: Mapping[str, str]) -> int:
-    import curses
-
+    curses = _curses()
     keys = "keys: ↑↓ PgUp PgDn  space listen  s stop  enter use  n note  ←→ language  q quit"
     mouse = "mouse: click listens, double-click uses, wheel scrolls (Shift+drag selects text)"
     sound = Listener()
@@ -758,8 +766,15 @@ def main(args: list[str], voices: dict[str, engines.Voice],
     tty = sys.stdin.isatty() and sys.stdout.isatty()
     if not plain and tty:
         try:
-            import curses  # noqa: F401
+            curses = _curses()
+        except ImportError as e:
+            print(f"samvada: no full screen ({e}): a plain list", file=sys.stderr)
+            return _prompt(voices, langs, lists, env)
+        try:
             return _tui(voices, langs, lists, env)
-        except ImportError:
-            pass
+        except curses.error as e:  # a console or $TERM that cannot do it
+            print(f"samvada: no full screen here ({e}): a plain list", file=sys.stderr)
+    elif not plain:
+        print("samvada: not a terminal, so a plain list (run it in a terminal for the full screen)",
+              file=sys.stderr)
     return _prompt(voices, langs, lists, env)

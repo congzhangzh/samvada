@@ -1,11 +1,13 @@
-"""Kokoro as the fallback for en and zh: Piper first; Kokoro when Piper's voice is missing or
-fails; a user can make Kokoro the default (Piper then falls back); --kokoro installs it."""
+"""The two families behind each other. On the profile `balanced` Piper speaks first and Kokoro
+when Piper's voice is missing or fails; on the default one Kokoro first, Piper its fallback."""
 
 from __future__ import annotations
 
 import json
 import zipfile
 from pathlib import Path
+
+import pytest
 
 from samvada import engines, paths
 
@@ -51,6 +53,23 @@ def kokoro_lines(env) -> list[str]:
     return [l for l in env.lines() if l.startswith("kokoro ")]
 
 
+@pytest.fixture(autouse=True)
+def on_balanced(env):
+    env.vars["SAMVADA_PROFILE"] = "balanced"
+
+
+def test_by_default_kokoro_speaks_first_and_piper_when_it_fails(env):
+    del env.vars["SAMVADA_PROFILE"]
+    kokoro_installed(env)
+    r = env.run("speak", "en", "hi")
+    assert r.returncode == 0 and kokoro_lines(env) == ["kokoro kokoro-v1.0.onnx af_heart hi"], r.stderr
+    engine = Path(env.vars["XDG_DATA_HOME"]) / "samvada" / "engines" / "kokoro" / "kokoro_onnx" / "__init__.py"
+    engine.write_text("raise ImportError('broken')\n", encoding="utf-8")
+    r = env.run("speak", "en", "hi")
+    assert r.returncode == 0 and "en: kokoro failed, used piper en_US-lessac-high" in r.stderr
+    assert any(l.startswith("piper en_US-lessac-high") for l in env.lines())
+
+
 def test_piper_speaks_first(env):
     kokoro_installed(env)
     r = env.run("speak", "en", "hi")
@@ -83,7 +102,7 @@ def test_kokoro_when_piper_is_not_installed(env):
     (env.bin / "piper").unlink()
     r = env.run("speak", "en", "hi")
     assert r.returncode == 0, r.stderr
-    assert "en: piper engine not installed (samvada voices add en), used kokoro af_heart" in r.stderr
+    assert "en: piper engine not installed (samvada voices add en --piper), used kokoro af_heart" in r.stderr
     assert kokoro_lines(env) == ["kokoro kokoro-v1.0.onnx af_heart hi"]
 
 
@@ -114,7 +133,7 @@ def test_doctor_and_status_show_the_order(env):
     for m in env.voices.glob("*.onnx"):
         Path(f"{m}.json").write_text("{}", encoding="utf-8")
     r = env.run("doctor")
-    assert "order: piper en_US-lessac-high → kokoro af_heart (no voice pack; samvada voices add en --kokoro) → online: off" in r.stdout
+    assert "order: piper en_US-lessac-high → kokoro af_heart (no voice pack; samvada voices add en) → online: off" in r.stdout
     kokoro_installed(env)
     r = env.run("status")
     assert "  zh: piper zh_CN-xiao_ya-medium → kokoro zf_001 → online: off" in r.stdout

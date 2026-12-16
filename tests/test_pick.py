@@ -44,10 +44,10 @@ def test_a_pick_is_a_layer_and_the_owner_file_wins(env):
     voices = engines.load_voices(env=e)
     c = pick.candidates("en", voices["en"], paths.voices_dirs(e), [trial(env)])[1]
     f = pick.save("en", c, e)
-    assert f == cfg(env) / "profiles" / "balanced.toml"  # the profile in force: balanced
+    assert f == cfg(env) / "profiles" / "kokoro.toml"  # the profile in force: kokoro
     v = engines.load_voices(env=e)["en"]
-    assert v.model == c.model and v.origin["model"] == "profile:balanced (yours)"
-    assert v.license == "See URL" and v.origin["engine"] == "profile:balanced (yours)" and v.engine == "piper"
+    assert v.model == c.model and v.origin["model"] == "profile:kokoro (yours)"
+    assert v.license == "See URL" and v.origin["engine"] == "profile:kokoro (yours)" and v.engine == "piper"
     assert v.origin["online"] == "default"
     assert pick.overridden("en", e) == ""
     (cfg(env) / "voices.local.toml").write_text('[en]\nmodel = "en_US-lessac-high.onnx"\n', encoding="utf-8")
@@ -63,7 +63,7 @@ def test_a_second_pick_keeps_the_other_languages(env):
     pick.save("fr", pick.Candidate("fr_FR-siwis-medium.onnx", d / "x", "CC-BY 4.0"), e)
     pick.save("en", pick.candidates("en", voices["en"], paths.voices_dirs(e), [d])[2], e)
     v = engines.load_voices(env=e)
-    assert v["fr"].origin["model"] == "profile:balanced (yours)" and v["en"].model.endswith("en_US-amy-medium.onnx")
+    assert v["fr"].origin["model"] == "profile:kokoro (yours)" and v["en"].model.endswith("en_US-amy-medium.onnx")
 
 
 def test_pick_plain_plays_then_uses(env):
@@ -74,7 +74,7 @@ def test_pick_plain_plays_then_uses(env):
     assert any(l.startswith(f"piper {d}/en_GB-jenny_dioco-medium.onnx") for l in log)
     assert any(l.startswith("play sample.wav") for l in log)
     assert "en now uses en_GB-jenny_dioco-medium.onnx" in r.stdout
-    assert "en_GB-jenny_dioco-medium.onnx" in (cfg(env) / "profiles" / "balanced.toml").read_text(encoding="utf-8")
+    assert "en_GB-jenny_dioco-medium.onnx" in (cfg(env) / "profiles" / "kokoro.toml").read_text(encoding="utf-8")
     r = env.run("speak", "en", "hi")
     assert any(l.startswith(f"piper {d}/en_GB-jenny_dioco-medium.onnx") for l in env.lines())
 

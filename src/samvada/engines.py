@@ -229,6 +229,10 @@ def load_voices(path: Path | None = None,
                     raise VoiceMapError(f"{f}: [{lang}] is a new language: it needs "
                                         f"{', '.join(missing)}")
                 merged[lang], origin[lang] = {"env": {}}, {}
+            if "model" in t and "engine" not in t and merged[lang].get("engine") == "kokoro" \
+                    and "kokoro" not in Path(t["model"]).name.lower():
+                # a model named without its engine, written over the package's own (Piper) voice
+                t = {**t, "engine": default_engine(lang)}
             if lang in origin and ("model" in t or (
                     "style" in t and t["style"] != merged[lang].get("style")
                     and t.get("engine", merged[lang].get("engine")) in PY_ENGINES)):
@@ -394,10 +398,10 @@ def engine_where(engine: str, env: Mapping[str, str] = os.environ) -> str:
 
 
 def refresh_cmd(engine: str, lang: str) -> str:
-    """The command that (re)installs this language's engine: Kokoro's comes with a Kokoro pack,
-    and only en and zh have one (voices.lock), so French on Kokoro is refreshed through en."""
-    if engine == "kokoro":
-        return f"samvada voices add {lang if lang in ('en', 'zh') else 'en'} --kokoro"
+    """The command that (re)installs this language's engine. `voices add` brings Kokoro where it
+    speaks the language; Piper there needs --piper."""
+    if engine == "piper" and lang in _read(builtin_profiles()["kokoro"]):
+        return f"samvada voices add {lang} --piper"
     return f"samvada voices add {lang}"
 
 
@@ -433,7 +437,7 @@ def offline(voice: Voice, text: str, out: Path, home: Path, debug: bool = False)
         return False
     if found is None:
         if debug:
-            print(f"samvada: {voice.engine} is not installed (samvada voices add {voice.lang})",
+            print(f"samvada: {voice.engine} is not installed ({refresh_cmd(voice.engine, voice.lang)})",
                   file=sys.stderr)
         return False
     base, extra = found

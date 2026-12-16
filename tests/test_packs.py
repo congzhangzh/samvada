@@ -276,9 +276,49 @@ def test_add_kokoro_installs_the_fallback_pack_not_piper(env, hub):
     r = env.run("voices", "verify")
     assert "en-kokoro: verified" in r.stdout
     r = env.run("voices")
-    assert "en-kokoro  installed in" in r.stdout and "(the fallback; add: samvada voices add en --kokoro)" in r.stdout
-    r = env.run("voices", "add", "fr", "--kokoro")
-    assert r.returncode == 2 and "no Kokoro pack for fr" in r.stderr
+    assert "en-kokoro  installed in" in r.stdout and "(add: samvada voices add en)" in r.stdout
+    r = env.run("voices", "add", "ja", "--kokoro")
+    assert r.returncode == 2 and "no Kokoro pack for ja" in r.stderr
+
+
+def test_add_brings_kokoro_by_default_and_piper_on_request(env, hub):
+    write_lock(Path(env.vars["SAMVADA_VOICE_LOCK"]), hub.entries + kokoro_entries(hub, env))
+    r = env.run("voices", "add", "en", "fr", "ja", "--engine", "never")  # fr speaks with en's model
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.count("en-kokoro: installed, verified") == 1 and "ja: installed, verified" in r.stdout
+    assert "--piper installs the smaller Piper one" in r.stdout
+    assert not (hub.own / "en_US-lessac-high.onnx").exists()
+    assert "en-kokoro: verified" in env.run("voices", "verify", "en").stdout
+    r = env.run("voices", "add", "en", "--piper", "--engine", "never")
+    assert r.returncode == 0 and "\nen: installed, verified" in r.stdout, r.stdout
+    assert (hub.own / "en_US-lessac-high.onnx").is_file()
+    assert env.run("voices", "add", "en", "--piper", "--kokoro").returncode == 2
+
+
+def test_add_piper_installs_pipers_engine_when_kokoro_speaks(env, hub, monkeypatch):
+    """The engine goes with the pack asked for, not with the voice the profile has now."""
+    from samvada import cli, engines, packs
+    write_lock(Path(env.vars["SAMVADA_VOICE_LOCK"]), hub.entries + kokoro_entries(hub, env))
+    for k, v in env.vars.items():
+        monkeypatch.setenv(k, v)
+    voices = engines.load_voices()
+    voices["en"].engine = "kokoro"
+    monkeypatch.setattr(engines, "load_voices", lambda *a, **k: voices)
+    calls = []
+    monkeypatch.setattr(packs, "install_engine", lambda engine, root, log=print: calls.append(engine))
+    assert cli.main(["voices", "add", "en", "--piper", "--engine", "always"]) == 0
+    assert calls == ["piper"]
+
+
+def test_a_handed_on_pack_decides_the_family(env, hub, tmp_path):
+    """A zip with only Piper's English installs it for `add en`, though Kokoro is the default."""
+    write_lock(Path(env.vars["SAMVADA_VOICE_LOCK"]), hub.entries + kokoro_entries(hub, env))
+    assert env.run("voices", "add", "en", "--piper", "--engine", "never").returncode == 0
+    out = tmp_path / "piper.zip"
+    assert env.run("voices", "pack", "en", "-o", str(out)).returncode == 0
+    other = tmp_path / "other"
+    r = env.run("voices", "add", "en", "--from", str(out), "--engine", "never", SAMVADA_VOICES=str(other))
+    assert r.returncode == 0 and (other / "en_US-lessac-high.onnx").is_file(), r.stderr
 
 
 def test_add_kokoro_installs_the_kokoro_engine(env, hub, monkeypatch):
@@ -297,7 +337,7 @@ def test_add_kokoro_installs_the_kokoro_engine(env, hub, monkeypatch):
 def test_a_voice_pack_carries_voices_to_another_machine_with_no_network(env, hub, tmp_path):
     """Boss Cong, 2026-12-07: pack the voices, hand them on, unpack them on another machine."""
     write_lock(Path(env.vars["SAMVADA_VOICE_LOCK"]), hub.entries + kokoro_entries(hub, env))
-    assert env.run("voices", "add", "en", "zh", "ja", "--engine", "never").returncode == 0
+    assert env.run("voices", "add", "en", "zh", "ja", "--piper", "--engine", "never").returncode == 0
     assert env.run("voices", "add", "en", "--kokoro", "--engine", "never").returncode == 0
     out = tmp_path / "hand-on" / "voices.zip"
     r = env.run("voices", "pack", "en", "zh", "ja", "en-kokoro", "-o", str(out))

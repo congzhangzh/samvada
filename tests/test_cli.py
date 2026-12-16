@@ -208,7 +208,7 @@ def test_status_lines(env):
     assert out[1].startswith("languages: en on(default)")
     assert out[2] == "online: off (default)"
     # each language's order: its voice, its fallback (en, zh: Kokoro), then online
-    assert "  en: piper en_US-lessac-high → kokoro af_heart (no voice pack; samvada voices add en --kokoro) → online: off" in out
+    assert "  en: piper en_US-lessac-high → kokoro af_heart (no voice pack; samvada voices add en) → online: off" in out
     assert "  ja: piper-plus tsukuyomi-chan-6lang-fp16 → online: off" in out
     assert out[-1] == "session: test-session"
 

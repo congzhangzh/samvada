@@ -15,8 +15,9 @@ online = "en-US-AvaMultilingualNeural"
 license = "trained on the Lessac (Blizzard 2013) data, under its research licence"
 license_url = "https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html"
 
-# The fallback: speaks when the voice above is missing or its engine fails. Installed only
-# on request: `samvada voices add en --kokoro` (full fp32 model, 354 MB with its voices).
+# The fallback: speaks when the voice above is missing or its engine fails. In the default
+# profile (profiles/kokoro.toml) it speaks first and the voice above is the fallback.
+# `samvada voices add en` installs it (full fp32 model, 354 MB with its voices).
 [en.fallback]
 engine = "kokoro"
 model = "kokoro/v1.0/kokoro-v1.0.onnx"
@@ -33,7 +34,7 @@ license_url = "https://www.data-baker.com/data/index/TNtts/"
 # Piper's Chinese phonemizer loads a BERT tokenizer through Hugging Face: keep it on the cache.
 env = { HF_HUB_OFFLINE = "1" }
 
-# The fallback (`samvada voices add zh --kokoro`: full fp32 model, 379 MB with its voices
+# The fallback (`samvada voices add zh`: full fp32 model, 379 MB with its voices
 # and config): one of 100 Mandarin speakers from LongMaoData's professional data.
 [zh.fallback]
 engine = "kokoro"

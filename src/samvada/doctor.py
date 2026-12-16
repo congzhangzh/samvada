@@ -118,11 +118,7 @@ def run(state: State, env: Mapping[str, str] = os.environ, out=print) -> int:
                 f"{paths.engines_dir(env) / 'voicevox'} (uv pip install --target <that folder> "
                 "<wheel from github.com/VOICEVOX/voicevox_core/releases>)"
                 if v.engine == "voicevox" else
-                f"engine kokoro not installed: uv pip install --target "
-                f"{paths.engines_dir(env) / 'kokoro'} kokoro-onnx 'misaki[zh]' fugashi jaconv "
-                "mojimoji pyopenjtalk unidic-lite"
-                if v.engine == "kokoro" else
-                f"engine {v.engine} not installed (samvada voices add {lang})")
+                f"engine {v.engine} not installed ({engines.refresh_cmd(v.engine, lang)})")
         problems += _load_problems(v, home, env, loaded)
         mark = BAD if problems and on.value == "on" else NOTE if problems else OK
         out(f"{mark}{head}")
