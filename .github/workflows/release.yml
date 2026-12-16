@@ -252,7 +252,9 @@ jobs:
             voice-packages/*.whl voice-packages/SHA256SUMS
 
   pypi:
-    needs: [build, install, github-voices]
+    # the bundles too: PyPI cannot be taken back, and 20261212.3 and .4 went there while a
+    # bundle failed, so they have no GitHub release
+    needs: [build, install, bundle, github-voices]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     environment:

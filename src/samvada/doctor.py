@@ -12,7 +12,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from . import engines, paths, player
+from . import engines, loads, paths, player
 from .state import State
 
 OK, BAD, NOTE = "✓", "✗", "·"
@@ -23,6 +23,29 @@ def _player() -> str:
         return "winsound (wav)"
     found = [p for p in player.PLAYERS if shutil.which(p)]
     return ", ".join(found)
+
+
+def _load_problems(v: engines.Voice, home: Path | None, env: Mapping[str, str],
+                   seen: dict[str, loads.Load]) -> list[str]:
+    """On Windows: does this engine's ONNX Runtime load (loads.py)? Each engine is tried once."""
+    if not loads.wanted() or v.engine == "voicevox":  # VOICEVOX brings a runtime of its own
+        return []
+    found = engines.engine_cmd(v.engine, env)
+    if found is None:
+        return []
+    first = v.engine not in seen
+    if first:
+        seen[v.engine] = loads.check(found[0], {**env, **v.env, **found[1]}, home)
+    load = seen[v.engine]
+    if load.state in ("ok", "unknown"):
+        return []
+    what = "crashes" if load.state == "crashed" else "does not load"
+    head = f"engine {v.engine}: its ONNX Runtime {what} on this PC"
+    if not first:
+        return [f"{head} (see above)"]
+    lines = loads.advice(load, loads.system32(env), paths.engines_dir(env) / v.engine,
+                         engines.refresh_cmd(v.engine, v.lang), loads.machine())
+    return [f"{head} ({load.detail})", *("  " + line for line in lines)]
 
 
 def run(state: State, env: Mapping[str, str] = os.environ, out=print) -> int:
@@ -46,6 +69,7 @@ def run(state: State, env: Mapping[str, str] = os.environ, out=print) -> int:
         return 2
 
     dirs = paths.voices_dirs(env)
+    loaded: dict[str, loads.Load] = {}
     out("voices")
     for lang, v in voices.items():
         on = state.lang(lang)
@@ -99,6 +123,7 @@ def run(state: State, env: Mapping[str, str] = os.environ, out=print) -> int:
                 "mojimoji pyopenjtalk unidic-lite"
                 if v.engine == "kokoro" else
                 f"engine {v.engine} not installed (samvada voices add {lang})")
+        problems += _load_problems(v, home, env, loaded)
         mark = BAD if problems and on.value == "on" else NOTE if problems else OK
         out(f"{mark}{head}")
         for p in problems + hints:

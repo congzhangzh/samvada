@@ -26,6 +26,8 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
+import stat
 import sys
 import zipfile
 from pathlib import Path
@@ -90,7 +92,10 @@ NEEDS_NINJA = {"piper-tts"}
 # then falls back to the path compiled into espeakbridge, inside the build tree, so it speaks
 # on the machine that built it and nowhere else (20261212.3: the dry run compiled and passed,
 # the tag run took the same wheel from the cache onto a clean runner and Piper en/fr failed).
-# A first build makes the folder; the second, the real one, packs it.
+# A first build makes the folder; the second, the real one, packs it, from a clean build/: the
+# second's scikit-build-core deletes the first's build tree with a plain shutil.rmtree, and
+# Windows refuses to delete a read-only file, as git makes the packs of the espeak-ng clone in
+# it (WinError 5, 20261212.4's dry run and tag run). remove_tree deletes it before that.
 PREBUILD = {"piper-tts": "src/piper/espeak-ng-data"}
 # A file each wheel must hold, or it is refused (also a cached one).
 MUST_HOLD = {"piper-tts": "piper/espeak-ng-data/phontab"}
@@ -103,6 +108,18 @@ def missing(name: str, wheel: Path) -> str | None:
         return None
     with zipfile.ZipFile(wheel) as z:
         return None if want in z.namelist() else want
+
+
+def remove_tree(folder: Path) -> None:
+    """Delete `folder`, read-only files too (Windows keeps those unless made writable first)."""
+    if not folder.is_dir():
+        return
+    for root, _, files in os.walk(folder):
+        for f in files:
+            p = os.path.join(root, f)
+            if not os.path.islink(p):
+                os.chmod(p, stat.S_IREAD | stat.S_IWRITE)
+    shutil.rmtree(folder)
 
 
 def build_env(name: str, work: Path) -> dict[str, str] | None:
@@ -161,6 +178,8 @@ def main() -> int:
                         "--wheel-dir", a.work / "first-build", spec], env=env)
             if not (spec / made).is_dir():
                 sys.exit(f"build_wheels: {name}: the first build did not make {made}")
+        if made and isinstance(spec, Path):
+            remove_tree(spec / "build")
         bundle.run([py, "-m", "pip", "wheel", "--no-deps", "--no-binary", name,
                     "--wheel-dir", a.out, spec], env=env)
         built = [w for w in a.out.glob("*.whl")
