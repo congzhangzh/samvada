@@ -59,6 +59,8 @@ def _doctor(env, monkeypatch, load):
         tried.append(cmd)
         return load
 
+    for k, v in env.vars.items():  # doctor runs in this process: the fake PATH (its player) and
+        monkeypatch.setenv(k, v)   # folders, never this machine's (a CI runner has no player)
     monkeypatch.setattr(loads, "wanted", lambda: True)
     monkeypatch.setattr(loads, "check", check)
     monkeypatch.setattr(loads, "system32", lambda e: {"msvcp140.dll": "14.16.27033.0"})
