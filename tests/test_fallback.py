@@ -148,3 +148,14 @@ def test_the_fallback_table_is_checked(env):
     (d / "voices.local.toml").write_text('[en.fallback]\nstyle = "af_bella"\n', encoding="utf-8")
     v = engines.load_voices(env={**env.vars, "XDG_CONFIG_HOME": str(d.parent)})["en"]
     assert v.fallback.style == "af_bella" and v.fallback.model == "kokoro/v1.0/kokoro-v1.0.onnx"
+
+
+def test_kokoro_alone_is_told_it_has_no_backup(env):
+    """Kokoro speaks, Piper is not there: doctor says so, and it is no failure."""
+    del env.vars["SAMVADA_PROFILE"]
+    kokoro_installed(env)
+    assert "no backup voice" not in env.run("doctor").stdout
+    (env.voices / "en_US-lessac-high.onnx").unlink()
+    out = env.run("doctor").stdout
+    assert out.count("no backup voice") == 1
+    assert "if kokoro fails, en is silent (samvada voices add en --piper adds one)" in out

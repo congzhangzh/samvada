@@ -25,7 +25,7 @@ from test_kokoro import model, own
 FAKE_KOKORO = '''
 import os
 class _Tok:
-    vocab = {c: i for i, c in enumerate("abcdefghijklmnopqrstuvwxyz əɹ")}
+    vocab = {c: i for i, c in enumerate("abcdefghijklmnopqrstuvwxyz- əɹ")}
 class Kokoro:
     def __init__(self, model, voices, vocab_config=None):
         self.model, self.cfg, self.tokenizer = os.path.basename(model), vocab_config, _Tok()
@@ -113,7 +113,7 @@ def test_espeak_is_made_once_per_engine(tmp_path, monkeypatch):
         sys.modules.update(saved)
     lines = log.read_text(encoding="utf-8").splitlines()
     assert [l for l in lines if l.startswith("espeak")] == ["espeak en-us"]
-    assert lines[-1].endswith("zh1.1:今天的 releaseəɹ 通过了 ciəɹ 。")
+    assert lines[-1].endswith("zh1.1:今天的 releaseəɹ 通过了 c-eyeəɹ 。")
 
 
 REAL_ENGINE = os.environ.get("SAMVADA_REAL_KOKORO_ENGINE", "")

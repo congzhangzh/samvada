@@ -2,7 +2,7 @@
 # The import is samvada and the command samvada. A release stamps its version, <YYYYMMDD>.<N>,
 # here and in src/samvada/__init__.py.
 name = "samvada"
-version = "20261216.3"
+version = "20261216.4"
 description = "Samvada: a voice and the habits of a language tutor for AI agents, offline first"
 readme = "README.md"
 authors = [
@@ -26,9 +26,10 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Topic :: Multimedia :: Sound/Audio :: Speech",
 ]
-# No dependency by default: the voices run as subprocesses in their own environments, and
-# the default install cannot reach the network (docs/DESIGN.md 4.3).
-dependencies = []
+# One small dependency, pure Python: the screen of `samvada voices pick`. The voices run as
+# subprocesses in their own environments, and the default install cannot reach the network
+# (docs/DESIGN.md 4.3).
+dependencies = ["prompt_toolkit>=3.0.52,<4"]
 
 [project.urls]
 Homepage = "https://github.com/congzhangzh/samvada"

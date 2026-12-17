@@ -119,6 +119,9 @@ def run(state: State, env: Mapping[str, str] = os.environ, out=print) -> int:
                 "<wheel from github.com/VOICEVOX/voicevox_core/releases>)"
                 if v.engine == "voicevox" else
                 f"engine {v.engine} not installed ({engines.refresh_cmd(v.engine, lang)})")
+        backup = engines.backup_cmd(v, dirs, env) if state.online(env).value == "off" else ""
+        if backup:
+            hints.append(f"no backup voice: if {v.engine} fails, {lang} is silent ({backup} adds one)")
         problems += _load_problems(v, home, env, loaded)
         mark = BAD if problems and on.value == "on" else NOTE if problems else OK
         out(f"{mark}{head}")

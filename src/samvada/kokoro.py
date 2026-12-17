@@ -22,7 +22,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import paths
+from . import names, paths
 
 PREFIXES = {"en": "ab", "zh": "z", "ja": "j", "fr": "f", "es": "e", "hi": "h", "it": "i", "pt": "p"}
 LANG_NAMES = {"a": "American English", "b": "British English", "z": "Mandarin Chinese",
@@ -135,7 +135,7 @@ def english_reader(vocab, phonemize):
     the word is not spoken): espeak's en-us phonemes, the r-coloured vowels spelled out, kept
     to the model's vocabulary."""
     def read(text: str) -> str:
-        spelled = "".join(SPELL.get(c, c) for c in phonemize(text))
+        spelled = "".join(SPELL.get(c, c) for c in phonemize(names.respell(text)))
         return "".join(c for c in spelled if c in vocab).strip()
     return read
 
@@ -228,6 +228,8 @@ class Engine:
             phonemes, _ = self.g2p(text)
             audio, rate = self.k.create(phonemes, voice=voice, is_phonemes=True)
         else:
+            if voice[:1] in "ab":  # English: the short names espeak misreads
+                text = names.respell(text)
             audio, rate = self.k.create(text, voice=voice, lang=ESPEAK.get(voice[:1], "en-us"))
         pcm = (audio.clip(-1, 1) * 32767).astype("<i2").tobytes()
         with wave.open(out, "wb") as w:

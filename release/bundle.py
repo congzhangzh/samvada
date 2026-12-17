@@ -25,7 +25,7 @@ samvada-<version>-<os>-<arch>/:
     python/           a standalone CPython (python-build-standalone, through uv); a .pth file in
                       its site-packages points to lib/, so an agent's hook can run python -m
                       samvada without the launcher (samvada then finds the folders by BUNDLE.json)
-    lib/              samvada itself, from the wheel
+    lib/              samvada itself, from the wheel, and prompt_toolkit (the picker's screen)
     engines/<name>/   each engine's pinned requirements (separate: both install `piper`)
     voices/           the voice packs, verified against voices.lock
     VOICES.md         where every voice file came from (repo, commit, path)
@@ -92,31 +92,53 @@ set "PYTHONUTF8=1"
 "%HERE%\\python\\python.exe" -s -m samvada %*
 """
 
-# The bundle test on Windows: the real picker in a console of its own, keys put in its input
-# (down, up, q); exit 0 only when it drew the full screen and q ended it.
+# The bundle test: the real picker, keys down, up, q; exit 0 only when it drew the full screen
+# and q ended it. On Windows in a console of its own, the keys put in its input; elsewhere the
+# keys come through a pipe (a runner has no terminal).
 PICKER_CHECK = """
-import ctypes, sys
-from samvada import cli, screen
-drawn = []
-refresh = screen.Screen.refresh
-def counted(self):
-    drawn.append(any(c[0].strip() for row in self.grid for c in row))
-    refresh(self)
-screen.Screen.refresh = counted
-opened = screen.Console.open
-def with_keys(self):
-    opened(self)
-    keys = [(0x28, 0), (0x26, 0), (0x51, ord("q"))]
-    records = (self.Record * len(keys))()
-    for r, (vk, char) in zip(records, keys):
-        r.type = 1
-        r.event.key.down, r.event.key.repeat, r.event.key.vk, r.event.key.char = 1, 1, vk, char
-    n = self.w.DWORD()
-    self.k.WriteConsoleInputW.argtypes = self.k.ReadConsoleInputW.argtypes
-    assert self.k.WriteConsoleInputW(self.inp, records, len(keys), ctypes.byref(n)) and n.value == len(keys)
-screen.Console.open = with_keys
-code = cli.main(["voices", "pick"])
-sys.exit(code or (0 if len(drawn) >= 3 and all(drawn) else 3))
+import ctypes, sys, threading, time
+from samvada import cli, pick
+drawn, opened = [], pick._screen
+def press():
+    from ctypes import wintypes as w
+    from prompt_toolkit.win32_types import INPUT_RECORD, STD_INPUT_HANDLE
+    k = ctypes.windll.kernel32
+    k.GetStdHandle.restype = w.HANDLE
+    k.WriteConsoleInputW.argtypes = [w.HANDLE, ctypes.POINTER(INPUT_RECORD), w.DWORD, ctypes.POINTER(w.DWORD)]
+    for vk, char in ((0x28, chr(0)), (0x26, chr(0)), (0x51, "q")):
+        time.sleep(1)
+        r = INPUT_RECORD()
+        r.EventType = 1
+        e = r.Event.KeyEvent
+        e.KeyDown, e.RepeatCount, e.VirtualKeyCode, e.uChar.UnicodeChar = 1, 1, vk, char
+        k.WriteConsoleInputW(k.GetStdHandle(STD_INPUT_HANDLE), ctypes.byref(r), 1, ctypes.byref(w.DWORD()))
+def screen(*a, **kw):
+    app = opened(*a, **kw)
+    def look(app):
+        s = app.renderer.last_rendered_screen
+        if s is None:  # quitting: the screen is put back
+            return
+        text = "".join(c.char for row in s.data_buffer.values() for c in row.values())
+        drawn.append("samvada voices pick" in text and "quit" in text)
+    app.after_render += look
+    if sys.platform == "win32":  # only now: two threads importing the library at once can fail
+        threading.Thread(target=press, daemon=True).start()
+    return app
+pick._screen = screen
+if sys.platform == "win32":
+    code = cli.main(["voices", "pick"])
+else:
+    import os
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+    from samvada import engines, paths
+    voices = engines.load_voices()
+    lists = {l: pick.candidates(l, v, paths.voices_dirs()) for l, v in voices.items()}
+    with create_pipe_input() as keys, create_app_session(input=keys, output=DummyOutput()):
+        keys.send_text(chr(27) + "[B" + chr(27) + "[A" + "q")
+        code = pick._tui(voices, list(voices), lists, os.environ)
+sys.exit(code or (0 if drawn and all(drawn) else 3))
 """
 
 TEST_TEXT = {"en": "Samvada speaks offline.", "zh": "Samvada 离线说话。",
@@ -243,6 +265,12 @@ def build(version: str, langs: list[str], out: Path, work: Path, cache: Path,
     shutil.copytree(src, stage / "python", symlinks=True)
     py = python_exe(stage / "python")
 
+    # Samvada's own dependencies at the versions and hashes of uv.lock, then Samvada
+    needs = work / "requirements.txt"
+    run(["uv", "export", "--quiet", "--project", ROOT, "--frozen", "--no-dev", "--no-emit-project",
+         "--output-file", needs])
+    run(["uv", "pip", "install", "--quiet", "--python", py, "--target", stage / "lib",
+         "--require-hashes", "-r", needs])
     run(["uv", "pip", "install", "--quiet", "--python", py, "--target", stage / "lib",
          "--no-deps", wheel])
     (stage / "bin").mkdir()
@@ -439,14 +467,13 @@ def test(archive: Path, langs: list[str], work: Path, local: bool) -> int:
     ok = verify(launcher, names, env)
     r1 = agent_paths(folder, langs, env) if ok else subprocess.CompletedProcess([], 1)
     ok &= r1.returncode == 0
-    if WINDOWS:  # the picker's full screen (samvada/screen.py), in a real console
-        try:
-            code = subprocess.run([str(python_exe(folder / "python")), "-s", "-c", PICKER_CHECK], timeout=60,
-                                  env=env, creationflags=subprocess.CREATE_NEW_CONSOLE).returncode
-        except subprocess.TimeoutExpired:
-            code = "none in 60 s"
-        print(f"bundle test: voices pick, full screen, keys down up q: exit {code}")
-        ok &= code == 0
+    try:  # the picker's full screen, on Windows in a real console
+        code = subprocess.run([str(python_exe(folder / "python")), "-s", "-c", PICKER_CHECK], timeout=60, env=env,
+                              creationflags=subprocess.CREATE_NEW_CONSOLE if WINDOWS else 0).returncode
+    except subprocess.TimeoutExpired:
+        code = "none in 60 s"
+    print(f"bundle test: voices pick, full screen, keys down up q: exit {code}")
+    ok &= code == 0
     for run_ in runs:
         t0 = time.perf_counter()
         r2 = subprocess.run([str(launcher), "speak", "--save", str(out / run_), *pairs],

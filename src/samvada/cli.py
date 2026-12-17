@@ -679,6 +679,11 @@ def _voices(rest: list[str], voices: dict) -> int:
                     print(line)
         if failed:
             say(download_hint(failed, flag))
+        alone = [l for l in dict.fromkeys(typed.values())
+                 if l in voices and engines.backup_cmd(voices[l], paths.voices_dirs())]
+        if alone:
+            print(f"  no backup voice for {' '.join(alone)}: if Kokoro fails there is silence; a smaller one "
+                  f"to stand in: samvada voices add {' '.join(alone)} --piper")
         return status
     if sub == "verify":
         status = 0

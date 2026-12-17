@@ -1,8 +1,9 @@
 """`samvada voices pick`: list the voice files for a language, listen, choose (DESIGN 6.1).
 
 The choice goes into the profile in force, `~/.config/samvada/profiles/<name>.toml`; the
-owner's `voices.local.toml` stays theirs and wins over every profile. The screen is curses (Python's own); where
-there is no curses or no terminal (Windows, a pipe), a numbered prompt does the same.
+owner's `voices.local.toml` stays theirs and wins over every profile. The screen is
+prompt_toolkit's, the same on Linux, macOS and Windows; where there is no terminal (a pipe),
+a numbered prompt does the same.
 """
 
 from __future__ import annotations
@@ -13,8 +14,8 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import tomllib
-import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -457,14 +458,15 @@ def table(langs: list[str], voices: dict[str, engines.Voice],
 
 def cells(text: str) -> int:
     """How many terminal columns the text takes: CJK characters take two."""
-    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
+    from prompt_toolkit.utils import get_cwidth
+    return get_cwidth(text)
 
 
 def pad(text: str, width: int) -> str:
     """Cut or pad the text to exactly `width` terminal columns."""
     out, used = [], 0
     for ch in text:
-        n = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+        n = cells(ch)
         if used + n > width:
             break
         out.append(ch)
@@ -496,171 +498,211 @@ def row(c: Candidate, voice: engines.Voice, cols: list[tuple[str, int]]) -> str:
 
 BUTTONS = (("listen", "▶ listen"), ("stop", "■ stop"), ("use", "✓ use"), ("note", "✎ note"),
            ("prev", "◀"), ("next", "▶"), ("quit", "✕ quit"))
+KEYS = {"q": "quit", "escape": "quit", "s": "stop", " ": "listen", "n": "note", "enter": "use",
+        "up": "up", "k": "up", "down": "down", "j": "down", "pagedown": "pgdn", "pageup": "pgup",
+        "left": "prev", "h": "prev", "right": "next", "l": "next", "tab": "next"}
+KEYS_HELP = "keys: ↑↓ PgUp PgDn  space listen  s stop  enter use  n note  ←→ language  q quit"
+MOUSE_HELP = "mouse: click listens, double-click uses, wheel scrolls (Shift+drag selects text)"
+DOUBLE_CLICK = 0.4  # seconds
+# The terminal's own 16 colours, so it fits a light and a dark theme; $NO_COLOR leaves the
+# bold, underlined and reversed text, which says the same.
+STYLE = {"title": "bold", "tab": "bold", "tab.now": "bold reverse ansicyan", "head": "bold underline",
+         "row.now": "bold ansigreen", "row.at": "reverse", "button": "reverse", "message": "ansigreen",
+         "dim": "dim"}
 
 
-def _curses():
-    """curses; on Windows, whose Python has none, the same on its console (screen.py)."""
-    if sys.platform == "win32":
-        from . import screen
-        return screen
-    import curses
-    return curses
+def _screen(voices: dict[str, engines.Voice], langs: list[str], lists: dict[str, list[Candidate]],
+            env: Mapping[str, str], sound: Listener, input=None, output=None):
+    """The full screen, a prompt_toolkit Application; `input` and `output` are a test's."""
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.data_structures import Point
+    from prompt_toolkit.filters import Condition
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.layout import (ConditionalContainer, Dimension, FormattedTextControl,
+                                       HSplit, Layout, Window)
+    from prompt_toolkit.mouse_events import MouseEventType
+    from prompt_toolkit.styles import Style
+    from prompt_toolkit.widgets import TextArea
+
+    at = {"lang": 0, "msg": "", "noting": None, "click": (None, 0.0)}
+    pos = {l: 0 for l in langs}
+
+    def lang() -> str:
+        return langs[at["lang"]]
+
+    def now() -> Candidate | None:
+        items = lists[lang()]
+        return items[pos[lang()]] if items else None
+
+    def width() -> int:
+        return app.output.get_size().columns
+
+    def act(action: str) -> None:
+        at["msg"] = ""
+        l, c, n = lang(), now(), len(lists[lang()])
+        if action == "quit":
+            app.exit(result=0)
+        elif action == "stop":
+            sound.stop()
+        elif action in ("prev", "next"):
+            at["lang"] = (at["lang"] + (1 if action == "next" else -1)) % len(langs)
+        elif c is None:
+            return
+        elif action in ("up", "down"):
+            pos[l] = (pos[l] + (1 if action == "down" else -1)) % n
+        elif action in ("up3", "down3", "pgup", "pgdn"):  # no wrap: they stop at the ends
+            info = rows.render_info
+            step = 3 if action.endswith("3") else max(1, info.window_height if info else 10)
+            pos[l] = min(n - 1, max(0, pos[l] + (step if action in ("down3", "pgdn") else -step)))
+        elif action == "listen":
+            sound.play(voices[l], c)
+        elif action == "note":
+            at["noting"] = c
+            field.text = ""
+            app.layout.focus(field)
+        elif action == "use":
+            f = save(l, c, env)
+            voices[l] = replace(voices[l], model=c.model, engine=c.engine or voices[l].engine,
+                                style=c.style)
+            at["msg"] = f"{l} now uses {c.name} (saved in {f})"
+
+    def click(do):
+        """A mouse handler: the wheel scrolls the list anywhere, a click does `do`."""
+        def handler(event):
+            if at["noting"] is not None:  # a note is being typed: the mouse waits
+                return None
+            if event.event_type == MouseEventType.SCROLL_UP:
+                act("up3")
+            elif event.event_type == MouseEventType.SCROLL_DOWN:
+                act("down3")
+            elif event.event_type == MouseEventType.MOUSE_UP:
+                do()
+            else:
+                return NotImplemented
+            return None
+        return handler
+
+    def on_tab(i: int):
+        def do() -> None:
+            at.update(lang=i, msg="")
+        return click(do)
+
+    def on_row(i: int):
+        def do() -> None:
+            last, when = at["click"]
+            double = last == (lang(), i) and time.monotonic() - when < DOUBLE_CLICK
+            at["click"] = (None, 0.0) if double else ((lang(), i), time.monotonic())
+            pos[lang()] = i
+            act("use" if double else "listen")
+        return click(do)
+
+    def tabs():
+        out = [("class:title", f"samvada voices pick · profile {engines.active_profile(env)[0]}   ")]
+        for i, l in enumerate(langs):
+            out += [("class:tab.now", f"[{l}]", on_tab(i)) if l == lang() else ("class:tab", f" {l} ", on_tab(i)),
+                    ("", "  ")]
+        return out
+
+    def header():
+        head, n = "".join(pad(t, k - 1) + " " if k else "" for t, k in columns(width())), len(lists[lang()])
+        info = rows.render_info
+        if info and n > info.window_height:
+            where_ = f" {pos[lang()] + 1}/{n}"
+            head = pad(head, max(0, width() - 1 - len(where_))) + where_
+        return [("class:head", head)]
+
+    def table_rows():
+        l, cols = lang(), columns(width())
+        if not lists[l]:
+            return [("", f"no voice files for {l}")]
+        out = []
+        for i, c in enumerate(lists[l]):
+            style = "class:row.at" if i == pos[l] else "class:row.now" if c.same(voices[l]) else ""
+            out += [(style, row(c, voices[l], cols), on_row(i)), ("", "\n")]
+        return out[:-1]
+
+    def about():
+        c = now()
+        return "\n".join("  " + d for d in describe(c)) if c else ""
+
+    def buttons():
+        out = []
+        for name, label in BUTTONS:
+            out += [("class:button", f"[ {label} ]", click(lambda name=name: act(name))), ("", " ")]
+        return out
+
+    def help_line() -> str:
+        both = f"{KEYS_HELP}   {MOUSE_HELP}"
+        return both if len(both) < width() else KEYS_HELP
+
+    def noted(buffer) -> bool:
+        c, at["noting"] = at["noting"], None
+        at["msg"] = f"note saved in {save_note(c, buffer.text, env)}"
+        app.layout.focus(rows)
+        return False
+
+    keys = KeyBindings()
+    for key, action in KEYS.items():
+        keys.add(key)(lambda event, action=action: act(action))
+    everywhere, typing = KeyBindings(), Condition(lambda: at["noting"] is not None)
+
+    @everywhere.add("c-c")
+    def _(event) -> None:
+        event.app.exit(result=0)
+
+    @everywhere.add("escape", filter=typing, eager=True)
+    def _(event) -> None:
+        at["noting"] = None
+        app.layout.focus(rows)
+
+    def line(text, style: str = "", **kw) -> Window:
+        return Window(FormattedTextControl(text), height=1, style=style, **kw)
+
+    rows = Window(FormattedTextControl(table_rows, focusable=True, show_cursor=False, key_bindings=keys,
+                                       get_cursor_position=lambda: Point(0, pos[lang()])),
+                  height=lambda: Dimension(min=1, preferred=max(1, len(lists[lang()]))),
+                  dont_extend_height=True)
+    field = TextArea(multiline=False, height=1, accept_handler=noted,
+                     prompt=lambda: f"your note on {at['noting'].name if at['noting'] else ''}: ")
+    body = HSplit([
+        line(tabs), line(header), rows,
+        Window(FormattedTextControl(about), height=lambda: Dimension(
+            min=0, preferred=len(describe(now())) if now() else 0), dont_extend_height=True),
+        Window(),  # what is left over
+        line(lambda: overridden(lang(), env)), line("● the voice now", "class:dim"),
+        ConditionalContainer(field, typing),
+        ConditionalContainer(line(lambda: at["msg"] or sound.status, "class:message"), ~typing),
+        line(buttons), line(help_line, "class:dim")])
+    app = Application(layout=Layout(body, focused_element=rows), key_bindings=everywhere,
+                      full_screen=True, mouse_support=True, style=Style.from_dict(STYLE), input=input, output=output,
+                      refresh_interval=0.15)  # a sample is made and played meanwhile: show its state
+    app.ttimeoutlen = 0.05  # Esc alone quits at once
+    return app
 
 
 def _tui(voices: dict[str, engines.Voice], langs: list[str], lists: dict[str, list[Candidate]],
          env: Mapping[str, str]) -> int:
-    curses = _curses()
-    keys = "keys: ↑↓ PgUp PgDn  space listen  s stop  enter use  n note  ←→ language  q quit"
-    mouse = "mouse: click listens, double-click uses, wheel scrolls (Shift+drag selects text)"
     sound = Listener()
-
-    def main(scr) -> int:
-        curses.curs_set(0)
-        scr.timeout(150)  # redraw while a sample is made or played, so its state shows
-        wheel_down = getattr(curses, "BUTTON5_PRESSED", 0)
-        curses.mousemask(curses.BUTTON1_CLICKED | curses.BUTTON1_DOUBLE_CLICKED
-                         | curses.BUTTON4_PRESSED | wheel_down)
-        curses.mouseinterval(250)
-        li, pos, top = 0, {l: 0 for l in langs}, {l: 0 for l in langs}
-        msg = ""
-        while True:
-            lang = langs[li]
-            items = lists[lang]
-            scr.erase()
-            h, w = scr.getmaxyx()
-            rows = max(1, h - 12)
-            if h < 14 or w < 60:  # too small for the table: say so instead of crashing
-                scr.erase()
-                scr.addnstr(0, 0, f"terminal too small ({w}x{h}); 60x14 at least; q quits", max(1, w - 1))
-                scr.refresh()
-                k = scr.getch()
-                if k in (ord("q"), 27):
-                    return 0
-                continue
-            # the title and the language tabs, each tab's columns kept for a click
-            title = f"samvada voices pick · profile {engines.active_profile(env)[0]}   "
-            scr.addnstr(0, 0, title, w - 1, curses.A_BOLD)
-            tabs, x = {}, len(title)
-            for l in langs:
-                label = f"[{l}]" if l == lang else f" {l} "
-                if x + len(label) < w:
-                    scr.addstr(0, x, label, curses.A_BOLD | (curses.A_REVERSE if l == lang else 0))
-                tabs[l] = (x, x + len(label))
-                x += len(label) + 2
-            if pos[lang] < top[lang]:  # scroll so the cursor stays on the screen
-                top[lang] = pos[lang]
-            elif pos[lang] >= top[lang] + rows:
-                top[lang] = pos[lang] - rows + 1
-            shown = items[top[lang]: top[lang] + rows]
-            cols = columns(w)
-            head = "".join(pad(t, n - 1) + " " if n else "" for t, n in cols)
-            if len(items) > rows:
-                where_ = f" {pos[lang] + 1}/{len(items)}"
-                head = pad(head, max(0, w - 1 - len(where_))) + where_
-            scr.addnstr(1, 0, head, w - 1, curses.A_UNDERLINE | curses.A_BOLD)
-            for i, c in enumerate(shown):
-                scr.addnstr(2 + i, 0, row(c, voices[lang], cols), w - 1,
-                            curses.A_REVERSE if top[lang] + i == pos[lang] else curses.A_NORMAL)
-            if not items:
-                scr.addnstr(2, 0, f"no voice files for {lang}", w - 1)
-            else:
-                for j, d in enumerate(describe(items[pos[lang]])):
-                    scr.addnstr(3 + len(shown) + j, 2, d, w - 3)
-            note = overridden(lang, env)
-            if note:
-                scr.addnstr(h - 5, 0, note, w - 1)
-            scr.addnstr(h - 4, 0, "● the voice now", w - 1, curses.A_DIM)
-            scr.addnstr(h - 3, 0, msg or sound.status, w - 1)
-            # the buttons, each one's columns kept for a click
-            buttons, x = {}, 0
-            for name, label in BUTTONS:
-                text = f"[ {label} ]"
-                if x + len(text) < w:
-                    scr.addstr(h - 2, x, text, curses.A_REVERSE)
-                buttons[name] = (x, x + len(text))
-                x += len(text) + 1
-            scr.addnstr(h - 1, 0, keys if w < len(keys) + len(mouse) + 3 else f"{keys}   {mouse}",
-                        w - 1, curses.A_DIM)
-            scr.refresh()
-            k = scr.getch()
-            if k == -1:
-                continue
-            msg = ""
-            action = None
-            if k == curses.KEY_MOUSE:
-                try:
-                    _, mx, my, _, b = curses.getmouse()
-                except curses.error:
-                    continue
-                if b & curses.BUTTON4_PRESSED:
-                    action = "up3"
-                elif wheel_down and b & wheel_down:
-                    action = "down3"
-                elif my == 0:
-                    for l, (a, z) in tabs.items():
-                        if a <= mx < z:
-                            li = langs.index(l)
-                elif my == h - 2:
-                    for name, (a, z) in buttons.items():
-                        if a <= mx < z:
-                            action = name
-                elif 2 <= my < 2 + len(shown):
-                    pos[lang] = top[lang] + my - 2
-                    action = "use" if b & curses.BUTTON1_DOUBLE_CLICKED else "listen"
-                if action is None:
-                    continue
-            else:
-                action = {ord("q"): "quit", 27: "quit", ord("s"): "stop", ord(" "): "listen",
-                          ord("n"): "note", 10: "use", 13: "use", curses.KEY_ENTER: "use",
-                          curses.KEY_UP: "up", ord("k"): "up", curses.KEY_DOWN: "down",
-                          ord("j"): "down", curses.KEY_NPAGE: "pgdn", curses.KEY_PPAGE: "pgup",
-                          curses.KEY_LEFT: "prev", ord("h"): "prev", curses.KEY_RIGHT: "next",
-                          ord("l"): "next", 9: "next"}.get(k)
-            if action == "quit":
-                return 0
-            if action == "stop":
-                sound.stop()
-            elif action == "prev":
-                li = (li - 1) % len(langs)
-            elif action == "next":
-                li = (li + 1) % len(langs)
-            elif not items or action is None:
-                continue
-            elif action == "up":
-                pos[lang] = (pos[lang] - 1) % len(items)
-            elif action == "down":
-                pos[lang] = (pos[lang] + 1) % len(items)
-            elif action in ("up3", "down3"):  # the wheel scrolls the list, the cursor follows
-                step = -3 if action == "up3" else 3
-                pos[lang] = min(len(items) - 1, max(0, pos[lang] + step))
-            elif action == "pgdn":
-                pos[lang] = min(len(items) - 1, pos[lang] + rows)
-            elif action == "pgup":
-                pos[lang] = max(0, pos[lang] - rows)
-            elif action == "listen":
-                sound.play(voices[lang], items[pos[lang]])
-            elif action == "note":
-                c = items[pos[lang]]
-                scr.addnstr(h - 3, 0, f"your note on {c.name}: ".ljust(w - 1), w - 1)
-                curses.echo()
-                curses.curs_set(1)
-                scr.timeout(-1)
-                text = scr.getstr(h - 3, min(w - 2, len(c.name) + 15), 200).decode("utf-8", "replace")
-                scr.timeout(150)
-                curses.noecho()
-                curses.curs_set(0)
-                msg = f"note saved in {save_note(c, text, env)}"
-            elif action == "use":
-                c = items[pos[lang]]
-                f = save(lang, c, env)
-                voices[lang] = replace(voices[lang], model=c.model, engine=c.engine or voices[lang].engine,
-                                       style=c.style)
-                msg = f"{lang} now uses {c.name} (saved in {f})"
-
     try:
-        return curses.wrapper(main)
+        return _screen(voices, langs, lists, env, sound).run()
     finally:
         sound.close()
+
+
+def _no_screen() -> str:
+    """Why the full screen cannot open here; "" when it can."""
+    try:
+        from prompt_toolkit.output import create_output
+        from prompt_toolkit.utils import is_dumb_terminal
+    except ImportError as e:
+        return f"{e}; install samvada again, with its dependencies"
+    if is_dumb_terminal():
+        return f"TERM is {os.environ.get('TERM', '')}"
+    try:
+        create_output()
+    except Exception as e:  # Windows: a terminal that is no console (an old Git Bash window)
+        return str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+    return ""
 
 
 def _prompt(voices: dict[str, engines.Voice], langs: list[str],
@@ -765,15 +807,10 @@ def main(args: list[str], voices: dict[str, engines.Voice],
         return 0
     tty = sys.stdin.isatty() and sys.stdout.isatty()
     if not plain and tty:
-        try:
-            curses = _curses()
-        except ImportError as e:
-            print(f"samvada: no full screen ({e}): a plain list", file=sys.stderr)
-            return _prompt(voices, langs, lists, env)
-        try:
+        why = _no_screen()
+        if not why:
             return _tui(voices, langs, lists, env)
-        except curses.error as e:  # a console or $TERM that cannot do it
-            print(f"samvada: no full screen here ({e}): a plain list", file=sys.stderr)
+        print(f"samvada: no full screen here ({why}): a plain list", file=sys.stderr)
     elif not plain:
         print("samvada: not a terminal, so a plain list (run it in a terminal for the full screen)",
               file=sys.stderr)

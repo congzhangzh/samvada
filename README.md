@@ -10,8 +10,8 @@ whether, where and how it is heard. *Samvada* (संवाद, *saṃvāda*) me
   your last input came from your phone instead of this desk. Silence is never an error.
 - **One call, every language.** The caller passes all its languages in order; Samvada skips
   the ones that are off or have no voice installed.
-- **No dependencies.** The package itself is pure Python; each voice engine runs in its own
-  folder, with pinned versions.
+- **Almost no dependencies.** The package is pure Python and needs only `prompt_toolkit`, for the
+  voice picker's screen; each voice engine runs in its own folder, with pinned versions.
 
 Status: alpha. Linux (GNOME) is the tested platform.
 
@@ -27,7 +27,8 @@ samvada voices pick              # optional: listen, and choose each language's 
 English, Chinese and French speak with **Kokoro** (Apache-2.0, full fp32 models: en 354 MB, zh
 379 MB, fr inside en's, and its engine), the best sound here; Japanese with Piper Plus. Short of
 disk or bandwidth, `--piper` installs **Piper** for them instead; with both installed, Piper
-speaks when Kokoro fails (`samvada status` shows each language's order).
+speaks when Kokoro fails (`samvada status` shows each language's order; `samvada doctor` says
+which language has no such backup).
 
 `samvada voices pick` picks any installed voice of either family, in a full screen with keys and
 mouse on Linux, macOS and Windows (10 and later, x64 and ARM64; nothing more to install). `samvada profile use balanced`

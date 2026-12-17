@@ -306,6 +306,15 @@ def usable_home(voice: Voice | None, dirs: list[Path],
     return home if home is not None and can_run(engine_where(voice.engine, env)) else None
 
 
+def backup_cmd(voice: Voice, dirs: list[Path], env: Mapping[str, str] = os.environ) -> str:
+    """The command that gives this Kokoro voice a backup, when it can speak and nothing can
+    stand in for it; else ""."""
+    fb = voice.fallback
+    if voice.engine != "kokoro" or fb is None or usable_home(voice, dirs, env) is None:
+        return ""
+    return "" if usable_home(fb, dirs, env) is not None else refresh_cmd(fb.engine, voice.lang)
+
+
 def order(voice: Voice, dirs: list[Path], online_mode: str,
           env: Mapping[str, str] = os.environ) -> list[str]:
     """The voices a language tries, in order, each with what it needs (doctor, status)."""
@@ -349,7 +358,7 @@ def has_pack(voice: Voice, dirs: list[Path]) -> bool:
 def _engine_path(d: Path, python: str, env: Mapping[str, str]) -> str:
     """PYTHONPATH for an engine: its folder first; on its own Python (engine_interpreter), also
     the folder Samvada is imported from, for the runners (samvada.kokoro, samvada.voicevox).
-    Samvada has no dependencies, so nothing else of this Python's comes along."""
+    The runners need only Python itself and Samvada, nothing else of this Python's."""
     parts = [str(d)]
     if python != sys.executable:
         parts.append(str(Path(__file__).resolve().parent.parent))
