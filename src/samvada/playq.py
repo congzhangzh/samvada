@@ -21,7 +21,8 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from . import player
+from . import paths, player, pys
+from .state import State, session_key
 
 MAX_WAIT = 120     # seconds a message may wait for its turn; later it is dropped, never played
                    # late or over another
@@ -96,12 +97,23 @@ def sweep(d: Path, now: float | None = None) -> None:
             pass
 
 
+def muted_check(env: Mapping[str, str]):
+    """Whether this message's session is muted now, asked while it plays: a mute (typed, or a
+    click on the window's tab in pys) stops the sentence, not only the next message.
+    SAMVADA=on forces playing, as in presence.where."""
+    if (env.get("SAMVADA") or env.get("SPEAK")) == "on":
+        return lambda: False
+    state = State(paths.state_dir(env), session_key(env))
+    return lambda: state.muted() is not None
+
+
 def play_queue(qdir: Path, env: Mapping[str, str], turn_wait: float | None = None,
                log=lambda m: print(f"samvada: {m}", file=sys.stderr)) -> int:
     """Play the folder's clips in order in one turn: 0; 1 when a clip could not be played;
-    3 when the turn did not come in time and the message was dropped."""
+    3 when the turn did not come in time and the message was dropped. A mute ends it (0)."""
     wait = max_wait(env) if turn_wait is None else turn_wait
     status, n, turn = 0, 0, Turn(env, wait)
+    muted, sign = muted_check(env), pys.Playing(env, session_key(env))
     try:
         last = time.time()
         while True:
@@ -110,9 +122,13 @@ def play_queue(qdir: Path, env: Mapping[str, str], turn_wait: float | None = Non
                 if not turn.take():  # the first clip waits for the turn; the rest are in it
                     log(f"{qdir.name}: dropped, its turn did not come within {wait:.0f} s")
                     return 3
+                if muted():
+                    log(f"{qdir.name}: muted, the rest is not played")
+                    return status
+                sign.start()
                 clip = qdir / names[n]
                 n += 1
-                if not player.play(clip):
+                if not player.play(clip, muted):
                     log(f"{clip.name}: no player could play it (tried: {', '.join(player.PLAYERS)})")
                     status = 1
                 last = time.time()
@@ -124,7 +140,8 @@ def play_queue(qdir: Path, env: Mapping[str, str], turn_wait: float | None = Non
             else:
                 time.sleep(0.05)
     finally:
-        turn.done()
+        turn.done()  # first: the next session's message need not wait for the sign
+        sign.stop()
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -60,7 +60,8 @@ samvada mute "watching TV"          # silent until `samvada unmute`
 samvada lang --disable-fr           # skip a language (the caller still passes it);
                                     #   several at once: --enable-zh --disable-ja
 samvada lang --list                 # every language: on or off, set where, its voice pack
-samvada --session mute              # the same, for this terminal session only
+samvada --session mute              # the same, for this terminal session only; a mute also
+                                    #   stops the sentence being spoken now
 samvada online fallback             # allow edge-tts for a language that fails offline
                                     #   (needs: pip install 'samvada[online]')
 samvada presence phone              # a chat bridge says: the owner just wrote from the phone
@@ -69,6 +70,8 @@ samvada voices pick                 # choose each language's voice: a screen in 
                                     #   (samvada voices pick zh: one language; --plain: no screen)
 samvada voices verify               # check the installed voices against their checksums
 samvada voices pack en zh -o v.zip  # the installed voices in one zip, to hand on (see below)
+                                    # in a py-screen (pys) window its tab shows a speaker while
+                                    #   it speaks: click it to mute, click again to unmute
 samvada setup                       # give Claude Code (or Codex: --agent codex) the rule: correct
                                     #   each message, speak a short summary; your own lines go in
                                     #   ~/.claude/rules/samvada.local.md, which setup never touches

@@ -692,7 +692,7 @@ wheels = [
 
 [[package]]
 name = "samvada"
-version = "20261216.4"
+version = "20261222.1"
 source = { editable = "." }
 dependencies = [
     { name = "prompt-toolkit" },

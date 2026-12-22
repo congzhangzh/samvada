@@ -9,7 +9,7 @@ import zipfile
 
 from pathlib import Path
 
-from . import __version__, engines, packs, paths, voicepack, voicepkg
+from . import __version__, engines, packs, paths, pys, voicepack, voicepkg
 from .presence import where
 from .speak import say, speak
 from .state import ONLINE_MODES, State, session_key
@@ -311,10 +311,14 @@ def run(argv: list[str]) -> int:
         return doctor.run(state, env)
     if cmd == "mute":
         state.mute(session, rest[0] if rest else "muted by hand")
+        if session:
+            pys.muted(env, state.key, True)
         print(where(state, _phone_marks(state)))
         return 0
     if cmd == "unmute":
         state.unmute(session)
+        if session:
+            pys.muted(env, state.key, False)
         print(where(state, _phone_marks(state)))
         return 0
     if cmd == "online":
@@ -370,6 +374,8 @@ def run(argv: list[str]) -> int:
         decision = where(state, _phone_marks(state))
         if not decision.on:
             say(f"silent, {decision.why}")
+            if (state.muted() or ("",))[0] == "session":  # a new window or pys: say it again
+                pys.muted(env, state.key, True)
             return 0
     return speak(pairs, state=state, voices=voices, voices_dirs=paths.voices_dirs(env), env=env,
                  save=save, wait=cmd == "speak" and wait)

@@ -76,11 +76,13 @@ def _queue_dir(env: Mapping[str, str]) -> tuple[Path, bool]:
     return Path(tempfile.mkdtemp(prefix="samvada.", dir=tmp_root)), False
 
 
-def _start_player(qdir: Path, env: Mapping[str, str], background: bool):
+def _start_player(qdir: Path, env: Mapping[str, str], background: bool, key: str | None):
     """The player of this message's clips: a detached background process, or (when the
     caller waits) a child the caller waits for."""
     cmd = [sys.executable, "-m", "samvada.playq", str(qdir)]
     env = {**env, "PYTHONUTF8": "1"}  # every Python child of Samvada runs in UTF-8 mode
+    if key:  # whose message it is: the player has no terminal to tell it from
+        env["SAMVADA_SESSION"] = key
     if background:
         log = qdir.parent / "player.log"
         with open(log, "ab") as out:
@@ -156,7 +158,7 @@ def speak(pairs: list[tuple[str, str]], *, state: State, voices: dict[str, Voice
                 continue
             playq.mark_ready(qdir, clip)
             if proc is None:  # the first clip: its player starts now, while the rest are made
-                proc = _start_player(qdir, env, background)
+                proc = _start_player(qdir, env, background, state.key)
     finally:
         playq.mark_done(qdir)
         if proc is None:

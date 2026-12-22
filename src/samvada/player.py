@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 # Linux: paplay plays wav (Piper) and mp3 (edge-tts) through libsndfile; pw-play, aplay (wav).
@@ -32,16 +33,25 @@ def _players(path: Path):
             yield exe
 
 
-def play(path: Path) -> bool:
+STOP_EVERY = 0.1  # seconds between looks at `stop` while a clip plays
+
+
+def play(path: Path, stop: Callable[[], bool] = lambda: False) -> bool:
+    """Play it; `stop` true ends it within a moment (that is no failure). On Windows
+    winsound plays a clip to its end, so there a stop takes effect at the next one."""
     if sys.platform == "win32":
         return _winsound(path)
-    for exe in _players(path):
+    proc = start(path)
+    if proc is None:
+        return False
+    while True:
         try:
-            return subprocess.run([exe, str(path)], stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL).returncode == 0
-        except OSError:
-            continue
-    return False
+            return proc.wait(STOP_EVERY) == 0
+        except subprocess.TimeoutExpired:
+            if stop():
+                proc.terminate()
+                proc.wait()
+                return True
 
 
 def start(path: Path) -> subprocess.Popen | None:

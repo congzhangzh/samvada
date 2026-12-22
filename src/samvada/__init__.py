@@ -3,4 +3,4 @@
 The agent decides what to say; Samvada decides whether, where and how it is heard.
 """
 
-__version__ = "20261216.4"
+__version__ = "20261222.1"
