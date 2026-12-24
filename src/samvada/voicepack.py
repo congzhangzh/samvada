@@ -1,6 +1,6 @@
 """Voice packs to hand on: `samvada voices pack` writes the installed voices of some languages
 into one zip, and `samvada voices add <lang> --from <that zip>` installs them on another
-machine with no network (Boss Cong, 2026-12-07: "pack voice and unpack voice which quickly
+machine with no network (the owner, 2026-12-07: "pack voice and unpack voice which quickly
 transfer from one person to another").
 
 The zip holds the files as they lie in the voices folder (under files/), a manifest

@@ -434,12 +434,14 @@ def test(archive: Path, langs: list[str], work: Path, local: bool) -> int:
                             + f'/opt/samvada/bin/samvada speak --save /out/{r} "$@"' for r in runs)
         cmd = [engine, "run", "--rm", "--network", "none",
                "-v", f"{folder}:/opt/samvada:ro,Z", "-v", f"{out}:/out:Z",
-               "-e", "HOME=/tmp", "debian:testing",
+               "-e", "HOME=/tmp", "-e", f"PICKER={PICKER_CHECK}", "debian:testing",
                "sh", "-c", 'command -v python3 && echo "python3 found: not a clean machine" && exit 9; '
                            f'/opt/samvada/bin/samvada voices verify {" ".join(names)} > /tmp/v; cat /tmp/v; {check} '
                            # an agent's hook: the bundle's python, no launcher, no folders set
                            '/opt/samvada/python/bin/python3 -s -m samvada voices verify && '
-                           '/opt/samvada/bin/samvada profile && ' + speak, "sh", *pairs]
+                           '/opt/samvada/bin/samvada profile && '
+                           '/opt/samvada/python/bin/python3 -s -c "$PICKER" && '
+                           'echo "bundle test: voices pick, full screen, keys down up q: exit 0" && ' + speak, "sh", *pairs]
         t0 = time.perf_counter()
         r = subprocess.run(cmd)
         print(f"bundle test: container run took {time.perf_counter() - t0:.2f}s (verify and speak)")

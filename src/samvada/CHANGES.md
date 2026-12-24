@@ -1,0 +1,21 @@
+# What's new
+
+`samvada update` shows the bold start of each point of the releases after yours.
+
+## Unreleased
+
+## 20261224.2
+
+- **`samvada update` installs a newer release, after you say yes**: it shows what is new, checks the file's SHA-256 and
+  its signature (PyPI's attestation: built by this project's own release workflow), and puts the old version back by
+  itself when the new one does not start. `--check` only looks, `--back` goes one step back without a network. For a
+  `uv tool install` on Linux and macOS; installed another way (pip, pipx, the standalone bundle, a source folder) or on
+  Windows, it says what to run and touches nothing.
+- **An automatic look for updates, off by default**: `samvada update --auto-check on` looks once a day after a command
+  at a terminal, and says it in one line; never in a pipe, a script, an agent's call or CI, and it never installs by
+  itself. No update check happens unless you turn it on or run `samvada update`.
+
+## 20261222.1
+
+- **The tab of the pys window that speaks shows a speaker**: a click on it mutes that session, another click unmutes. A
+  mute, typed or clicked, now also stops the sentence being spoken (on Windows at the next clip).

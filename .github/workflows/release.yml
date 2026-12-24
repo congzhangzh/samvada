@@ -311,7 +311,11 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           VOICES: ${{ needs.build.outputs.voices }}
         run: |
-          cat > notes.md <<EOF
+          # what's new in this version, from the wheel that is published here
+          unzip -p "dist/samvada-$VERSION-py3-none-any.whl" samvada/CHANGES.md |
+            awk -v v="## $VERSION" '/^## / {on = ($0 == v); next} on' > notes.md
+          grep -q '^- ' notes.md
+          cat >> notes.md <<EOF
           pip install samvada==$VERSION   (or: uv tool install samvada)
           samvada voices add en zh ja fr   (the languages you want: Kokoro for en, zh and fr,
           Piper Plus for ja; --piper: the smaller Piper voices)

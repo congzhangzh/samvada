@@ -71,6 +71,12 @@ usage: samvada speak [--wait] [--save DIR] <lang> "<text>" [<lang> "<text>" ...]
                                        it came from: default, yours or $SAMVADA_VOICE_MAP
        samvada config --init           start ~/.config/samvada/voices.local.toml (only when
                                        none exists; Samvada never writes it after that)
+       samvada update [--check | --back] [--yes]
+                                       a newer release? shows what is new, asks, installs it
+                                       (signature checked); --back: one step back. No update
+                                       check happens unless you run this or turn it on:
+       samvada update --auto-check on|off
+                                       off by default; on: once a day, at a terminal only
        samvada hook prompt|stop        run by the agent's hooks (JSON on stdin)
        samvada version
 
@@ -279,6 +285,9 @@ def run(argv: list[str]) -> int:
         if rest not in (["prompt"], ["stop"]):
             raise Usage("usage: samvada hook prompt|stop")
         return hooks.run(rest[0], state, lambda st: where(st, _phone_marks(st)))
+    if cmd == "update":
+        from . import update
+        return update.command(rest, state.root)
     if cmd == "config":
         return _config(rest, env)
     if cmd == "profile":
@@ -349,6 +358,9 @@ def run(argv: list[str]) -> int:
     if cmd == "status":
         print(where(state, _phone_marks(state)))
         _show(state, voices, full=True)
+        from . import update
+        if newer := update.waiting(state.root):  # only with the switch on: a file of ours, no network
+            print(f"update: {newer} is out (installed: {__version__}): samvada update")
         return 0
     if cmd == "lang":
         return _lang(rest, session, state, voices)
@@ -726,10 +738,23 @@ def _safe_streams() -> None:
             pass
 
 
+def _after() -> None:
+    """The one line about a newer release, with the owner's switch on (update.py); never an error."""
+    try:
+        from . import update
+        update.after(paths.state_dir(os.environ))
+    except (OSError, ValueError, TypeError):
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     _safe_streams()
+    argv = list(sys.argv[1:] if argv is None else argv)
     try:
-        return run(list(sys.argv[1:] if argv is None else argv))
+        code = run(argv)
+        if argv[:1] not in (["update"], ["hook"], ["status"]):
+            _after()
+        return code
     except Usage as e:
         print(f"samvada: {e}", file=sys.stderr)
         return 2

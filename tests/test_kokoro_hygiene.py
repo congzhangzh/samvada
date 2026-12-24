@@ -150,7 +150,7 @@ def _fake_engine(root, engine, python, pins):
 
 
 def test_an_upgrade_never_keeps_an_engine_made_for_another_python(tmp_path, monkeypatch):
-    """Boss Cong, 2026-12-07: "if I upgrade the old one, will its engine still be the old one?"
+    """The owner, 2026-12-07: "if I upgrade the old one, will its engine still be the old one?"
     It was: Kokoro was checked for its folder alone, so after Samvada moved to another Python it
     kept loading a numpy built for the old one. Now it is broken: never run, reinstalled."""
     here = f"{sys.version_info.major}.{sys.version_info.minor}"

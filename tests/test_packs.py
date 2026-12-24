@@ -335,7 +335,7 @@ def test_add_kokoro_installs_the_kokoro_engine(env, hub, monkeypatch):
 
 
 def test_a_voice_pack_carries_voices_to_another_machine_with_no_network(env, hub, tmp_path):
-    """Boss Cong, 2026-12-07: pack the voices, hand them on, unpack them on another machine."""
+    """The owner, 2026-12-07: pack the voices, hand them on, unpack them on another machine."""
     write_lock(Path(env.vars["SAMVADA_VOICE_LOCK"]), hub.entries + kokoro_entries(hub, env))
     assert env.run("voices", "add", "en", "zh", "ja", "--piper", "--engine", "never").returncode == 0
     assert env.run("voices", "add", "en", "--kokoro", "--engine", "never").returncode == 0

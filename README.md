@@ -38,6 +38,14 @@ puts Piper first for every language, `samvada profile use kokoro` puts Kokoro ba
 first, unless you chose voices of your own: those stay. Where only Piper is, Piper keeps
 speaking until you run `samvada voices add en zh`.
 
+**Updates.** `samvada update` looks on PyPI, shows what is new, asks, and installs a newer release: only a file whose
+SHA-256 and signature (PyPI's attestation) prove that this project's own release workflow built it, and the version
+before comes back by itself when the new one does not start (`--back`: one step back, later). No update check happens
+unless you run it or turn it on with `samvada update --auto-check on` (off by default; then once a day, after a command
+at a terminal). The look is a plain read of PyPI, and of GitHub for the notes: they see your internet address, as any
+web page does, and nothing about this computer is sent. Installed by pip, pipx or as a bundle, or on Windows, it says
+what to run.
+
 **Offline, no Python needed:** the standalone bundles on each GitHub release (Linux x86_64 and
 arm64, macOS arm64, Windows x64 and ARM64; about 1.4 GB) hold their own Python, both voice
 families for every language with their engines, and the picker. A bundle starts on the
@@ -55,6 +63,7 @@ then takes the voice from it with no network.
 
 ```bash
 samvada speak en "Hello" zh "你好"   # plays in this order, then exits
+samvada update                      # a newer release? shows what is new, then asks
 samvada status                      # where the voice goes now, and why
 samvada mute "watching TV"          # silent until `samvada unmute`
 samvada lang --disable-fr           # skip a language (the caller still passes it);
