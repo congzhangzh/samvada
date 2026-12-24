@@ -104,6 +104,7 @@ def speak(pairs: list[tuple[str, str]], *, state: State, voices: dict[str, Voice
     debug = bool(env.get("SAMVADA_DEBUG") or env.get("SPEAK_DEBUG"))
     mode = state.online(env).value
     status, played, skipped, hinted = 0, 0, [], False
+    end = time.time() + playq.max_wait(env)  # later than this the message would be dropped anyway
     wait = wait or _wants_wait(env)
     qdir, can_detach = _queue_dir(env)
     background = can_detach and not wait and save is None
@@ -131,9 +132,9 @@ def speak(pairs: list[tuple[str, str]], *, state: State, voices: dict[str, Voice
             played += 1
             wav, mp3 = Path(qdir, f"{i}-{lang}.wav"), Path(qdir, f"{i}-{lang}.mp3")
             clip = None
-            if mode != "always" and home and engines.offline(voice, text, wav, home, debug):
+            if mode != "always" and home and engines.offline(voice, text, wav, home, debug, end):
                 clip = wav
-            elif fb_home is not None and engines.offline(fb, text, wav, fb_home, debug):
+            elif fb_home is not None and engines.offline(fb, text, wav, fb_home, debug, end):
                 clip = wav  # the fallback: Kokoro when Piper's voice is missing or fails
                 say(f"{lang}: {voice.engine} {_why_not(voice, home, env)}, "
                     f"used {fb.engine} {fb.style or Path(fb.model).stem}")
@@ -159,6 +160,9 @@ def speak(pairs: list[tuple[str, str]], *, state: State, voices: dict[str, Voice
             playq.mark_ready(qdir, clip)
             if proc is None:  # the first clip: its player starts now, while the rest are made
                 proc = _start_player(qdir, env, background, state.key)
+    except engines.NoTurn:
+        say(f"{lang} and what follows it not spoken: other sessions' voices kept the engine busy "
+            f"for {playq.max_wait(env):.0f} s")
     finally:
         playq.mark_done(qdir)
         if proc is None:

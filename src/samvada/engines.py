@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -419,14 +420,19 @@ def can_run(where: str) -> bool:
     return where not in ("missing", "broken")
 
 
+class NoTurn(Exception):
+    """Other sessions kept the one model turn (warm.ModelTurn) too long; nothing was loaded."""
+
+
 def _run(cmd: list[str], *, cwd: Path | None, env: Mapping[str, str], stdin: str | None,
-         debug: bool) -> bool:
+         debug: bool, keep: tuple[int, ...] = ()) -> bool:
     try:
         # UTF-8 both ways, whatever the locale: Windows would send Chinese text as cp1252
         r = subprocess.run(cmd, cwd=cwd, env={**env, "PYTHONUTF8": "1"}, input=stdin,
                            encoding="utf-8", errors="replace",
                            stdout=None if debug else subprocess.DEVNULL,
-                           stderr=None if debug else subprocess.DEVNULL, timeout=TIMEOUT)
+                           stderr=None if debug else subprocess.DEVNULL, timeout=TIMEOUT,
+                           pass_fds=keep)
     except (OSError, subprocess.TimeoutExpired) as e:
         if debug:
             print(f"samvada: {cmd[0]}: {e}", file=sys.stderr)
@@ -438,7 +444,10 @@ def _ok(out: Path) -> bool:
     return out.is_file() and out.stat().st_size > 0
 
 
-def offline(voice: Voice, text: str, out: Path, home: Path, debug: bool = False) -> bool:
+def offline(voice: Voice, text: str, out: Path, home: Path, debug: bool = False,
+            end: float | None = None) -> bool:
+    """Make one clip on this computer. An engine that would load a model of its own waits for
+    the one model turn until `end` (time.time(); TIMEOUT from now without it), else NoTurn."""
     found = engine_cmd(voice.engine)
     if found is None and engine_where(voice.engine) == "broken":
         print(f"samvada: engine {voice.engine} was made for another Python and cannot run here;"
@@ -477,6 +486,14 @@ def offline(voice: Voice, text: str, out: Path, home: Path, debug: bool = False)
         if warm.speak(voice.engine, base, {}, env, model, voice.lang, voice.style, text, out,
                       debug):
             return True
+        turn = warm.ModelTurn(os.environ)
+        if not turn.take(time.time() + TIMEOUT if end is None else end):
+            raise NoTurn
+        try:
+            return _run(cmd, cwd=home, env=env, stdin=stdin, debug=debug,
+                        keep=() if turn.fd is None else (turn.fd,)) and _ok(out)
+        finally:
+            turn.done()
     return _run(cmd, cwd=home, env=env, stdin=stdin, debug=debug) and _ok(out)
 
 

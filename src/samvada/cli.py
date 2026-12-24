@@ -88,7 +88,7 @@ env        SAMVADA=on|off  force playing or silence for one call
            SAMVADA_VOICE_MAP=<file>  a whole other voice map, in place of the defaults and yours
            SAMVADA_WAIT=1  speak waits until its message is heard
            SAMVADA_PROFILE=<name>  the profile for one call; SAMVADA_WARM=off  no warm engines;
-           SAMVADA_WARM_IDLE=<s>  how long a warm engine waits for a sentence (600)
+           SAMVADA_WARM_IDLE=<s>  how long a warm engine waits for a sentence (120)
            HF_ENDPOINT, HF_TOKEN  a Hugging Face mirror; a token against rate limits (optional)
            SAMVADA_DOWNLOAD=urls  voices add prints the URLs and downloads nothing (auto: download)
 exit       0 played, or silent by decision; 1 a language failed; 2 bad usage

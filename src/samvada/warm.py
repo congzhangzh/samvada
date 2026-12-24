@@ -13,10 +13,13 @@ started the first time a voice is needed and kept while it is used:
   server holds the pid lock, so parallel sessions and a slow load never start a second one;
 - **one sentence at a time**: connections are answered in turn; a client that gives up never
   ends the server;
+- **one model is loaded at a time**: a server loads, and a one-process engine runs, only while it
+  holds `model.lock` (ModelTurn), so many sessions that speak at once never fill the memory with
+  a model each; a call whose turn does not come in time gives up without loading one;
 - **it frees its memory**: freed heap goes back to the system after each sentence (malloc_trim);
-  it exits after `$SAMVADA_WARM_IDLE` seconds with no sentence (600), and when it has grown
+  it exits after `$SAMVADA_WARM_IDLE` seconds with no sentence (120), and when it has grown
   `$SAMVADA_WARM_GROWTH_MB` (768) past its size after loading; the next sentence starts a fresh one;
-- `$SAMVADA_WARM=off` turns it off; any failure falls back to one process per clip.
+- `$SAMVADA_WARM=off` turns it off; any failure falls back to one process per clip, in its turn.
 
 The protocol is one JSON line each way: {"text", "voice", "out"} → {"ok": true} or
 {"ok": false, "error": "..."}; {"ping"}, {"info"}, {"stop"} for the tools.
@@ -44,7 +47,7 @@ except ImportError:  # pragma: no cover
     fcntl = None
 
 ENGINES = {"kokoro": "samvada.kokoro", "voicevox": "samvada.voicevox"}
-IDLE = 600          # seconds without a sentence before a server exits
+IDLE = 120          # seconds without a sentence before a server exits
 GROWTH_MB = 768     # growth past the loaded size that makes a server step down (measured:
                     # VOICEVOX's arena levels off ~370 MB above its loaded size)
 START_WAIT = 60     # seconds a client waits for a new server to load
@@ -131,6 +134,41 @@ def _held(path: Path) -> bool:
     finally:
         os.close(fd)  # closing drops a lock we took
     return False
+
+
+class ModelTurn:
+    """The turn to have a model of one's own in memory: `model.lock`, one at a time across every
+    session. `take` waits until `end` (time.time()) and returns False when the turn did not come;
+    `fd` goes to the child that loads the model (pass_fds), so the turn lasts as long as that
+    process lives, even when its caller is killed. Without locks (Windows, or no safe folder)
+    every take succeeds."""
+
+    def __init__(self, env: Mapping[str, str]):
+        self.env, self.fd = env, None
+
+    def take(self, end: float) -> bool:
+        d = runtime_dir(self.env) if fcntl is not None else None
+        if d is None:
+            return True
+        try:
+            fd = open_lock(d / "model.lock")
+        except OSError:
+            return True
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.fd = fd
+                return True
+            except OSError:
+                if time.time() >= end:
+                    os.close(fd)
+                    return False
+                time.sleep(0.1)
+
+    def done(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)  # the lock goes when the child's copy is closed too
+            self.fd = None
 
 
 # ---- the client ----------------------------------------------------------------------------
@@ -316,9 +354,14 @@ def serve(engine_name: str, model: str, lang: str, sock: Path, idle: float,
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so `finally` cleans up
 
     mod = importlib.import_module(ENGINES[engine_name])
+    turn = ModelTurn(os.environ)
+    if not turn.take(time.time() + START_WAIT):
+        print("samvada.warm: other models were being loaded; not started", file=sys.stderr)
+        return 0
     t0 = time.time()
     engine = mod.Engine(model, lang)                      # the slow part, once
     loaded, base_mb = time.time() - t0, _rss_mb()
+    turn.done()                                           # loaded: the next model may load
     sock.unlink(missing_ok=True)                          # we hold the pid lock: not a live one
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     old = os.umask(0o077)

@@ -248,7 +248,11 @@ def _tmpdir() -> tempfile.TemporaryDirectory:
 def _synth(voice: engines.Voice, c: Candidate, out: Path, text: str | None) -> bool:
     trial = replace(voice, model=str(c.path), engine=c.engine or voice.engine, style=c.style)
     home = engines.voice_home(voice, paths.voices_dirs()) or c.path.parent
-    return engines.offline(trial, text or SAMPLES.get(voice.lang, DEFAULT_SAMPLE), out, home)
+    try:
+        return engines.offline(trial, text or SAMPLES.get(voice.lang, DEFAULT_SAMPLE), out, home)
+    except engines.NoTurn:
+        print("samvada: other sessions' voices keep the engine busy; try again in a moment", file=sys.stderr)
+        return False
 
 
 def listen(voice: engines.Voice, c: Candidate, text: str | None = None) -> bool:

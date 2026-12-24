@@ -141,6 +141,55 @@ def test_a_slow_load_never_starts_a_second_server(warm):
     assert len(servers) == 1, servers
 
 
+LIVES = FAKE_KOKORO.replace("time.sleep(0.5)", """import atexit
+        def note(k):
+            with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f: f.write(f"{k} {time.time()} {os.getpid()}\\n")
+        atexit.register(note, "gone"); note("born"); time.sleep(0.8)""")  # born: it starts to load
+
+
+def fake(warm, body: str) -> dict:
+    d = Path(warm.vars["XDG_DATA_HOME"]) / "samvada" / "engines" / "kokoro" / "kokoro_onnx"
+    (d / "__init__.py").write_text(body, encoding="utf-8")
+    return {**warm.vars, "PYTHONPATH": str(ROOT / "src")}
+
+
+def test_without_shared_engines_one_model_at_a_time(warm):
+    env = {**fake(warm, LIVES), "SAMVADA_WARM": "off"}
+    procs = [subprocess.Popen([sys.executable, "-m", "samvada", "speak", "en", f"s{i}"], env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) for i in range(4)]
+    assert [p.wait(60) for p in procs] == [0] * 4
+    marks = sorted((float(l.split()[1]), l.split()[0]) for l in log(warm) if l.startswith(("born ", "gone ")))
+    assert [k for _, k in marks] == ["born", "gone"] * 4         # never two models at once
+
+
+def test_a_call_whose_model_turn_does_not_come_loads_nothing(warm):
+    import fcntl
+    from samvada import warm as w
+    fd = w.open_lock(w.runtime_dir(warm.vars) / "model.lock")
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        t0 = time.time()
+        r = warm.run("speak", "en", "one", "en", "two", SAMVADA_WARM="off", SAMVADA_MAX_WAIT="1",
+                     SAMVADA_ONLINE="fallback")
+        assert r.returncode == 0 and "kept the engine busy" in r.stderr, r.stderr
+        assert time.time() - t0 < 8 and log(warm) == []          # no model, no online voice, no sound
+    finally:
+        import os
+        os.close(fd)
+    assert not list(w.runtime_dir(warm.vars).glob("msg.*"))
+    assert warm.run("speak", "en", "again", SAMVADA_WARM="off").returncode == 0
+
+
+def test_a_killed_caller_keeps_the_turn_until_its_model_is_gone(warm):
+    env = {**fake(warm, LIVES.replace("time.sleep(0.8)", "time.sleep(2.5)")), "SAMVADA_WARM": "off"}
+    a = subprocess.Popen([sys.executable, "-m", "samvada", "speak", "en", "a"], env=env)
+    time.sleep(1.5)
+    a.kill(); a.wait()                                           # as `timeout` would; its model still loads
+    assert subprocess.run([sys.executable, "-m", "samvada", "speak", "en", "b"], env=env, timeout=60).returncode == 0
+    marks = sorted((float(l.split()[1]), l.split()[0]) for l in log(warm) if l.startswith(("born ", "gone ")))
+    assert [k for _, k in marks] == ["born", "gone"] * 2, marks
+
+
 def test_a_server_that_grew_steps_down(warm):
     warm.vars["SAMVADA_WARM_GROWTH_MB"] = "-1"   # any size counts as grown
     assert warm.run("speak", "en", "one").returncode == 0

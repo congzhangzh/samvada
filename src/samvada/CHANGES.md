@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+## 20261224.4
+
+- **Many sessions that speak at once no longer fill the memory**: only one voice model is loaded at a time. A call that
+  needs a model of its own (`SAMVADA_WARM=off`, or no shared engine) waits for its turn; when that does not come within
+  two minutes it says so and stays silent, without loading anything. Before, each call loaded its own, up to 1 GB.
+- The shared engines leave the memory after 2 minutes without a sentence, not 10 (`SAMVADA_WARM_IDLE` changes it).
+
 ## 20261224.3
 
 - **`samvada update` gets through on a slow or broken line**: a download that was cut off goes on where it stopped, and
