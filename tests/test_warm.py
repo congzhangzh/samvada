@@ -90,6 +90,34 @@ def test_idle_exit_and_stop(warm):
     assert len([l for l in log(warm) if l.startswith("load ")]) == 2
 
 
+def test_looking_at_an_engine_does_not_keep_it(warm):
+    warm.vars["SAMVADA_WARM_IDLE"] = "2"
+    assert warm.run("speak", "en", "hi").returncode == 0
+    end = time.time() + 8
+    while time.time() < end and "no warm engine running" not in warm.run("engines").stdout:
+        time.sleep(0.3)
+    assert time.time() < end
+
+
+def test_two_engines_take_turns_to_speak(warm):
+    """Two servers (two languages of one engine), each with a queue: never two sentences at once, and none starves."""
+    body = FAKE_KOKORO.replace('f.write(f"say {os.getpid()} {text}\\n")', 'f.write(f"in {time.time()} {os.getpid()}\\n")\n'
+                               '        time.sleep(0.4)\n'
+                               '        with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:\n'
+                               '            f.write(f"out {time.time()} {os.getpid()}\\n")')
+    assert "time.sleep(0.4)" in body
+    env = fake(warm, body)
+    cfg = warm.tmp / ".config/samvada/voices.local.toml"
+    en = cfg.read_text(encoding="utf-8")
+    cfg.write_text(en + en.replace("[en]", "[fr]"), encoding="utf-8")
+    procs = [subprocess.Popen([sys.executable, "-m", "samvada", "speak", lang, f"s{i}"], env=env)
+             for i in range(3) for lang in ("en", "fr")]
+    assert [p.wait(60) for p in procs] == [0] * 6
+    marks = sorted((float(l.split()[1]), l.split()[0], l.split()[2]) for l in log(warm) if l.startswith(("in ", "out ")))
+    assert [k for _, k, _ in marks] == ["in", "out"] * 6, marks
+    assert len({p for _, _, p in marks}) == 2                    # two servers did it
+
+
 def test_a_broken_engine_falls_back_to_one_process(warm):
     d = Path(warm.vars["XDG_DATA_HOME"]) / "samvada" / "engines" / "kokoro" / "kokoro_onnx"
     (d / "__init__.py").write_text(FAKE_KOKORO.replace("time.sleep(0.5)", "time.sleep(0.5)\n"

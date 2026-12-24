@@ -13,11 +13,11 @@ started the first time a voice is needed and kept while it is used:
   server holds the pid lock, so parallel sessions and a slow load never start a second one;
 - **one sentence at a time**: connections are answered in turn; a client that gives up never
   ends the server;
-- **one model is loaded at a time**: a server loads, and a one-process engine runs, only while it
-  holds `model.lock` (ModelTurn), so many sessions that speak at once never fill the memory with
+- **one model works at a time**: a server loads and speaks, and a one-process engine runs, only while
+  it holds `model.lock` (ModelTurn), so many sessions that speak at once never fill the memory with
   a model each; a call whose turn does not come in time gives up without loading one;
 - **it frees its memory**: freed heap goes back to the system after each sentence (malloc_trim);
-  it exits after `$SAMVADA_WARM_IDLE` seconds with no sentence (120), and when it has grown
+  it exits after `$SAMVADA_WARM_IDLE` seconds with no sentence (120; a look at it is none), and when it has grown
   `$SAMVADA_WARM_GROWTH_MB` (768) past its size after loading; the next sentence starts a fresh one;
 - `$SAMVADA_WARM=off` turns it off; any failure falls back to one process per clip, in its turn.
 
@@ -48,6 +48,8 @@ except ImportError:  # pragma: no cover
 
 ENGINES = {"kokoro": "samvada.kokoro", "voicevox": "samvada.voicevox"}
 IDLE = 120          # seconds without a sentence before a server exits
+YIELD = 0.15        # seconds a server leaves the model turn free after a sentence: another one that
+                    # waits looks every 0.1 s, and a busy server would else always be first
 GROWTH_MB = 768     # growth past the loaded size that makes a server step down (measured:
                     # VOICEVOX's arena levels off ~370 MB above its loaded size)
 START_WAIT = 60     # seconds a client waits for a new server to load
@@ -371,10 +373,11 @@ def serve(engine_name: str, model: str, lang: str, sock: Path, idle: float,
         os.umask(old)
     inode = os.stat(sock).st_ino
     srv.listen(16)
-    srv.settimeout(idle)
     served, started, why = 0, time.time(), "idle"
+    last = freed = started                                # the last sentence; the turn given back
     try:
         while True:
+            srv.settimeout(max(0.01, last + idle - time.time()))
             try:
                 conn, _ = srv.accept()
             except socket.timeout:
@@ -397,10 +400,18 @@ def serve(engine_name: str, model: str, lang: str, sock: Path, idle: float,
                         elif req.get("stop"):
                             resp, stop, why = {"ok": True}, True, "asked to stop"
                         else:
-                            engine.speak(req["text"], req["voice"], req["out"])
+                            # speaking takes far more memory than resting (en 0.4 -> 1.0 GB, zh 0.7 -> 1.3)
+                            time.sleep(max(0, freed + YIELD - time.time()))
+                            if not turn.take(time.time() + START_WAIT):
+                                raise RuntimeError("other voices kept the engine turn")
+                            try:
+                                engine.speak(req["text"], req["voice"], req["out"])
+                                _trim()                   # before the next engine grows
+                            finally:
+                                turn.done()
+                                last = freed = time.time()
                             served += 1
                             resp = {"ok": True}
-                            _trim()
                             if _rss_mb() > base_mb + growth_mb:
                                 stop, why = True, "grown"  # step down; the next one is fresh
                     except Exception as e:  # one bad request must not end the server

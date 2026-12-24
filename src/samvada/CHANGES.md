@@ -4,12 +4,15 @@
 
 ## Unreleased
 
-## 20261224.4
+## 20261224.5
 
 - **Many sessions that speak at once no longer fill the memory**: only one voice model is loaded at a time. A call that
   needs a model of its own (`SAMVADA_WARM=off`, or no shared engine) waits for its turn; when that does not come within
   two minutes it says so and stays silent, without loading anything. Before, each call loaded its own, up to 1 GB.
 - The shared engines leave the memory after 2 minutes without a sentence, not 10 (`SAMVADA_WARM_IDLE` changes it).
+- **The shared voice engines take turns to speak**: an engine needs far more memory while it speaks than at rest, and the
+  English and the Chinese one no longer do it at the same moment.
+- `samvada engines` only looks: it no longer keeps an idle engine in memory.
 
 ## 20261224.3
 

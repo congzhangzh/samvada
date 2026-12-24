@@ -249,14 +249,30 @@ jobs:
     # the bundles too: PyPI cannot be taken back, and 20261212.3 and .4 went there while a
     # bundle failed, so they have no GitHub release
     needs: [build, install, bundle, github-voices]
-    if: github.ref_type == 'tag'
+    # always(): a job that did not pass would skip this one before it could look why; the first step decides
+    if: always() && github.ref_type == 'tag' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/project/samvada/${{ needs.build.outputs.version }}/
     permissions:
       id-token: write # Trusted Publishing: no token is stored anywhere
+      actions: read   # this run's jobs
     steps:
+      # A Mac GitHub never gave (it cancels the job after 15 minutes, before its first step) holds back neither PyPI
+      # nor the release; "Re-run failed jobs" adds its bundle later. A Mac job that started and failed stops everything.
+      - name: Every job passed, or only a Mac never came
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
+            .jobs[] | select(.name | test("^(test|build|voices|install|bundle|github-voices)")) |
+            (if .conclusion == "success" then "ok"
+             elif .conclusion == "cancelled" and (.steps | length) == 0 and (.name | test("\\(macos-")) then "no-mac"
+             elif .conclusion == "skipped" and .name == "github-voices" then "not-run"
+             else "FAILED" end) + "\t" + .name' | tee jobs.txt
+          grep -q "^ok" jobs.txt
+          if grep -q "^FAILED" jobs.txt; then exit 1; fi
       - uses: actions/download-artifact@v8
         with:
           name: dist
@@ -291,7 +307,7 @@ jobs:
 
   github:
     needs: [build, pypi, bundle]
-    if: github.ref_type == 'tag'
+    if: always() && github.ref_type == 'tag' && needs.pypi.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -315,6 +331,11 @@ jobs:
           unzip -p "dist/samvada-$VERSION-py3-none-any.whl" samvada/CHANGES.md |
             awk -v v="## $VERSION" '/^## / {on = ($0 == v); next} on' > notes.md
           grep -q '^- ' notes.md
+          for p in linux-x86_64 linux-arm64 windows-x86_64 windows-arm64; do ls "dist/samvada-$VERSION-$p".*; done
+          if ! ls "dist/samvada-$VERSION-macos-arm64".*; then
+            printf '> **Not in this release yet:** the macOS bundle. GitHub had no free Mac to build it. On a Mac, use `uv tool install samvada`.\n\n' |
+              cat - notes.md > n && mv n notes.md
+          fi
           cat >> notes.md <<EOF
           pip install samvada==$VERSION   (or: uv tool install samvada)
           samvada voices add en zh ja fr   (the languages you want: Kokoro for en, zh and fr,
@@ -330,5 +351,11 @@ jobs:
           (native). VOICES.md inside lists each voice's
           source; each voice keeps its own license.
           EOF
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "samvada $VERSION" --notes-file notes.md dist/*
+          # a re-run that brings the Mac's bundle finds the release there already
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber dist/*
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "samvada $VERSION" --notes-file notes.md dist/*
+          fi
