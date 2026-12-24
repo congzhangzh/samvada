@@ -49,7 +49,7 @@ class Net:
         self.asked, self.file, self.idx = [], file, idx or index()
         self.prov = {"attestation_bundles": [bundle()]} if prov is None else prov
 
-    def __call__(self, url, most, timeout=15):
+    def __call__(self, url, most, timeout=15, patient=False):
         self.asked.append(url)
         if url == U.INDEX:
             return json.dumps(self.idx).encode()
@@ -93,8 +93,9 @@ def tool(tmp_path, monkeypatch, old):
 class Machine:
     """uv, the attestation tool and the installed command, as programs that are run."""
 
-    def __init__(self, prefix: Path, signed=0, uv=0, installs=WHEEL, starts=True):
+    def __init__(self, prefix: Path, signed=0, uv=0, trial=0, installs=WHEEL, tries=WHEEL, starts=True):
         self.prefix, self.signed, self.uv, self.installs, self.starts, self.ran = prefix, signed, uv, installs, starts, []
+        self.trial, self.tries, self.untouched_after_trial = trial, tries, None  # the trial's exit code, what it installs
 
     def is_new(self):
         return "NEW" in (self.prefix / "lib/python3.14/site-packages/samvada/__init__.py").read_text(encoding="utf-8")
@@ -104,7 +105,16 @@ class Machine:
         code, out, err = 0, "", ""
         if "verify" in cmd:
             code, err = self.signed, "Verification failed"
+        elif cmd[1:3] == ["tool", "install"] and kw["env"]["UV_TOOL_DIR"] != str(self.prefix.parent):  # the trial
+            assert "--offline" not in cmd and str(self.prefix.parent) not in kw["env"]["UV_TOOL_BIN_DIR"]
+            code, err = self.trial, "error: no route"
+            if isinstance(code, BaseException):
+                raise code
+            with zipfile.ZipFile(io.BytesIO(self.tries)) as z:
+                z.extractall(Path(kw["env"]["UV_TOOL_DIR"]) / "samvada/lib/python3.14/site-packages")
+            self.untouched_after_trial = not self.is_new() and (self.prefix / "bin" / "samvada").read_text(encoding="utf-8") == "old"
         elif cmd[1:3] == ["tool", "install"]:
+            assert "--offline" in cmd  # the program's place: nothing may wait for a network here
             code, err = self.uv, "error: no space"
             (self.prefix / "bin" / "samvada").unlink()  # half done, as a failed one may be
             if not code:
@@ -211,6 +221,63 @@ def test_an_odd_answer_is_refused(tmp_path, old, bad):
         U.look(tmp_path, Net(bad or [1]))
 
 
+# ---- a bad line ----
+
+class Line:
+    """A server of one file, and a line that breaks after each of these many bytes (None: sends all; an error: raises)."""
+
+    def __init__(self, data, breaks, ranges=True):
+        self.data, self.breaks, self.ranges, self.asked = data, iter(breaks), ranges, []
+
+    def open(self, req, timeout):
+        n = next(self.breaks)
+        if isinstance(n, Exception):
+            raise n
+        said = req.get_header("Range")
+        at = int(said[6:-1]) if said else 0
+        self.asked.append(at)
+        at = at if self.ranges else 0
+
+        class R(io.BytesIO):
+            status, headers = (206 if at else 200), {"Content-Length": str(len(self.data) - at)}
+
+            def read1(self, size=-1):
+                if n is not None and self.tell() >= n:
+                    raise TimeoutError("The read operation timed out")
+                return super().read1(size if n is None else min(size, n - self.tell()))
+        return R(self.data[at:])
+
+
+def _patient(monkeypatch, line, most=10**6):
+    monkeypatch.setattr(U.urllib.request, "build_opener", lambda *a: line)
+    waits = []
+    return U.fetch("https://files.pythonhosted.org/x", most, 60, True, sleep=waits.append), waits
+
+
+def test_a_broken_line_goes_on_where_it_stopped(monkeypatch):
+    data = bytes(range(256)) * 1000
+    line = Line(data, [70_000, U.urllib.request.URLError("no route"), 0, 100_000, None])
+    got, waits = _patient(monkeypatch, line)
+    assert got == data and line.asked == [0, 70_000, 70_000, 170_000] and waits == [1, 2, 4, 1]
+    line = Line(data, [70_000, None], ranges=False)  # a server that sends the whole file again
+    assert _patient(monkeypatch, line)[0] == data
+
+
+def test_a_dead_line_gives_up_and_a_no_is_a_no(monkeypatch):
+    data = b"x" * 1000
+    with pytest.raises(U.Refused, match="timed out"):
+        _patient(monkeypatch, line := Line(data, [500] + [0] * 50))
+    assert len(line.asked) == 1 + U.AGAIN
+    gone = U.urllib.error.HTTPError("https://x", 404, "Not Found", {}, None)
+    with pytest.raises(U.Refused, match="Not Found"):
+        _patient(monkeypatch, Line(data, [gone]))
+    with pytest.raises(U.Refused, match="too long"):
+        _patient(monkeypatch, Line(data, [None]), most=999)
+    monkeypatch.setattr(U.urllib.request, "build_opener", lambda *a: Line(data, [500]))
+    with pytest.raises(U.Refused, match="timed out"):  # a look asks once
+        U.fetch("https://pypi.org/x", 10**6)
+
+
 # ---- the update ----
 
 @posix
@@ -220,9 +287,9 @@ def test_an_update_and_one_step_back(tmp_path, tool, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert OLD in out and NEW in out and "A command" in out
     check = next(c for c in m.ran if "verify" in c)
-    install = next(c for c in m.ran if c[1:3] == ["tool", "install"])
-    assert f"https://github.com/{U.REPO}" in check and m.ran.index(check) < m.ran.index(install)
-    assert install[-1] == f"samvada[online]>={NEW}"  # their extras stay; never ==, which pins them
+    trial, install = (c for c in m.ran if c[1:3] == ["tool", "install"])
+    assert f"https://github.com/{U.REPO}" in check and m.ran.index(check) < m.ran.index(trial) < m.ran.index(install)
+    assert m.untouched_after_trial and trial[-1] == install[-1] == f"samvada[online]>={NEW}"  # their extras stay; never ==, which pins them
     asked = len(net.asked)
     monkeypatch.setattr(samvada, "__version__", NEW)
     assert go(tmp_path, m, net, "--back", monkeypatch=monkeypatch) == (0, "") and not m.is_new()
@@ -256,6 +323,17 @@ def test_a_failure_puts_the_old_one_back(tmp_path, tool, monkeypatch, bad, key):
     assert go(tmp_path, m, Net(), monkeypatch=monkeypatch) == (1, key) and not m.is_new()
     assert (tmp_path / "links" / "samvada").read_text(encoding="utf-8") == "old"
     assert U.back_to(tmp_path, U.installed()) == ""
+
+
+@posix
+@pytest.mark.parametrize("trial,tries,key", [
+    (2, WHEEL, "uv"), (0, wheel("NEW = 1; other()\n"), "differs"),
+    (subprocess.TimeoutExpired(["uv"], 7200), WHEEL, "slow"), (KeyboardInterrupt(), WHEEL, "stopped")])
+def test_nothing_is_touched_until_everything_was_fetched_and_checked(tmp_path, tool, monkeypatch, trial, tries, key):
+    m = Machine(tool, trial=trial, tries=tries)
+    assert go(tmp_path, m, Net(), monkeypatch=monkeypatch) == (1, key) and not m.is_new()
+    assert (tmp_path / "links" / "samvada").read_text(encoding="utf-8") == "old" and U.back_to(tmp_path, U.installed()) == ""
+    assert len([c for c in m.ran if c[1:3] == ["tool", "install"]]) == 1
 
 
 @posix
@@ -309,7 +387,7 @@ def test_the_work_runs_alone_and_ctrl_c_never_stops_it_half_way(tmp_path):
     (d / "child.py").write_text(
         "import sys, time, pathlib\nsys.path.insert(0, str(pathlib.Path(__file__).parent))\nimport update as U\n"
         "d = pathlib.Path(__file__).parent\n"
-        "def work(spec, here):\n    (d / 'began').touch(); time.sleep(1.2); (d / 'ended').touch()\n"
+        "def work(spec, here, no_way_out):\n    no_way_out(); (d / 'began').touch(); time.sleep(1.2); (d / 'ended').touch()\n"
         "U.work = work\nsys.exit(U.main([sys.argv[1]]))\n", encoding="utf-8")
     (tmp_path / "p/bin").mkdir(parents=True)
     (tmp_path / "p/bin/samvada").symlink_to("/bin/true")
@@ -327,3 +405,28 @@ def test_the_work_runs_alone_and_ctrl_c_never_stops_it_half_way(tmp_path):
         os.killpg(p.pid, signal.SIGINT)
         time.sleep(0.4)
     assert p.wait(20) == 0 and (d / "ended").exists()
+
+
+@posix
+def test_ctrl_c_stops_the_work_while_nothing_is_changed(tmp_path):
+    """The real process, in its download: it ends at once and says so."""
+    import shutil
+    import signal
+    import time
+    d = tmp_path / "update"
+    w = d / "work-x"
+    w.mkdir(parents=True)
+    shutil.copy(U.__file__, d / "update.py")
+    U._write(w / "spec.json", {"folder": str(d), "prefix": str(tmp_path / "p"), "env": {}, "have": OLD, "back": False,
+                               "new": {"version": NEW, "file": "f.whl", "url": "https://x/f.whl"}})
+    code = ("import sys, time, functools\nsys.path.insert(0, sys.argv[1])\nimport update as U\n"
+            "def slow(*a):\n    open(sys.argv[1] + '/began', 'w').close(); time.sleep(30)\n"
+            "U.work = functools.partial(U.work, get=slow)\nsys.exit(U.main([sys.argv[2]]))")
+    p = subprocess.Popen([sys.executable, "-c", code, str(d), str(w / "spec.json")], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.PIPE, text=True, encoding="utf-8")
+    end = time.time() + 20
+    while not (d / "began").exists() and time.time() < end:
+        time.sleep(0.05)
+    p.send_signal(signal.SIGINT)
+    err = p.communicate(timeout=10)[1]
+    assert p.returncode == 1 and err == f"samvada: stopped, as you asked; nothing was changed. {OLD} stays.\n"

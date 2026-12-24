@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+## 20261224.3
+
+- **`samvada update` gets through on a slow or broken line**: a download that was cut off goes on where it stopped, and
+  all of it is fetched first. Only then is the old version replaced, offline, in about a second. Ctrl+C stops the update
+  as long as nothing is changed. This helps from the next update on: the one to this version is still done by the one
+  you have.
+
 ## 20261224.2
 
 - **`samvada update` installs a newer release, after you say yes**: it shows what is new, checks the file's SHA-256 and
