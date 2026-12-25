@@ -79,8 +79,8 @@ def test_parallel_sessions_start_one_server(warm):
     assert sorted(l.split()[2] for l in lines if l.startswith("say ")) == ["s0", "s1", "s2", "s3"]
 
 
-def test_idle_exit_and_stop(warm):
-    warm.vars["SAMVADA_WARM_IDLE"] = "1"
+def test_unused_and_short_of_memory_it_leaves_and_stop(warm):
+    warm.vars |= {"SAMVADA_WARM_IDLE": "1", "SAMVADA_WARM_FREE_MB": "1e12"}  # no computer has that much
     assert warm.run("speak", "en", "hi").returncode == 0
     time.sleep(2.5)
     assert "no warm engine running" in warm.run("engines").stdout
@@ -90,8 +90,35 @@ def test_idle_exit_and_stop(warm):
     assert len([l for l in log(warm) if l.startswith("load ")]) == 2
 
 
+def test_with_memory_enough_an_unused_engine_stays(warm):
+    warm.vars |= {"SAMVADA_WARM_IDLE": "0.3", "SAMVADA_WARM_FREE_MB": "0"}
+    assert warm.run("speak", "en", "hi").returncode == 0
+    time.sleep(2.5)
+    assert "served 1" in warm.run("engines").stdout
+    assert warm.run("speak", "en", "again").returncode == 0
+    assert len([l for l in log(warm) if l.startswith("load ")]) == 1
+
+
+@pytest.mark.parametrize("unused, stale, free, leaves", [
+    (599, False, 10, False),     # used a moment ago: never, however short the memory
+    (601, False, 2999, True),    # both: unused and short
+    (86400, False, 3000, False),  # a day unused, memory enough: it stays
+    (86400, False, None, False),  # memory unknown: it stays
+    (119, True, 10, False), (121, True, 99999, True)])  # older code: nobody can ask it again
+def test_when_a_server_may_leave(monkeypatch, unused, stale, free, leaves):
+    from samvada import warm as W
+    monkeypatch.setattr(W, "available_mb", lambda: free)
+    assert W.may_leave(unused, W.IDLE, W.FREE_MB, stale) is leaves
+
+
+@pytest.mark.skipif(not Path("/proc/meminfo").exists(), reason="Linux")
+def test_the_memory_available_is_read():
+    from samvada import warm as W
+    assert 1 < W.available_mb() < 1e8
+
+
 def test_looking_at_an_engine_does_not_keep_it(warm):
-    warm.vars["SAMVADA_WARM_IDLE"] = "2"
+    warm.vars |= {"SAMVADA_WARM_IDLE": "2", "SAMVADA_WARM_FREE_MB": "1e12"}
     assert warm.run("speak", "en", "hi").returncode == 0
     end = time.time() + 8
     while time.time() < end and "no warm engine running" not in warm.run("engines").stdout:
@@ -218,12 +245,22 @@ def test_a_killed_caller_keeps_the_turn_until_its_model_is_gone(warm):
     assert [k for _, k in marks] == ["born", "gone"] * 2, marks
 
 
-def test_a_server_that_grew_steps_down(warm):
+def test_a_server_that_grew_loads_itself_afresh_without_being_asked(warm):
     warm.vars["SAMVADA_WARM_GROWTH_MB"] = "-1"   # any size counts as grown
     assert warm.run("speak", "en", "one").returncode == 0
-    time.sleep(0.5)
+
+    def loads():
+        return [l.split()[1] for l in log(warm) if l.startswith("load ")]
+    end = time.time() + 10
+    while time.time() < end and len(loads()) < 2:
+        time.sleep(0.1)
+    assert len(loads()) == 2 and len(set(loads())) == 1                # the same process, new memory
+    end = time.time() + 10
+    while time.time() < end and "served 0" not in warm.run("engines").stdout:
+        time.sleep(0.1)
+    assert "served 0" in warm.run("engines").stdout                    # loaded, waiting for the next
     assert warm.run("speak", "en", "two").returncode == 0
-    assert len([l for l in log(warm) if l.startswith("load ")]) == 2   # a fresh one
+    assert [l.split()[2] for l in log(warm) if l.startswith("say ")] == ["one", "two"]
 
 
 def test_the_runtime_dir_must_be_the_owners_own(tmp_path):

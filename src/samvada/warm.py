@@ -17,8 +17,11 @@ started the first time a voice is needed and kept while it is used:
   it holds `model.lock` (ModelTurn), so many sessions that speak at once never fill the memory with
   a model each; a call whose turn does not come in time gives up without loading one;
 - **it frees its memory**: freed heap goes back to the system after each sentence (malloc_trim);
-  it exits after `$SAMVADA_WARM_IDLE` seconds with no sentence (120; a look at it is none), and when it has grown
-  `$SAMVADA_WARM_GROWTH_MB` (768) past its size after loading; the next sentence starts a fresh one;
+  when it has grown `$SAMVADA_WARM_GROWTH_MB` (768) past its size after loading, it loads itself afresh, at once;
+- **it stays**: the voice is part of the work, so a server leaves by itself only when nobody spoke for
+  `$SAMVADA_WARM_IDLE` seconds (600; a look at it is none) and the computer is short of memory (less than
+  `$SAMVADA_WARM_FREE_MB`, 3000, available). Memory that cannot be read is not short. One whose code was changed or
+  updated since it started is never asked again: it leaves after STALE seconds;
 - `$SAMVADA_WARM=off` turns it off; any failure falls back to one process per clip, in its turn.
 
 The protocol is one JSON line each way: {"text", "voice", "out"} → {"ok": true} or
@@ -47,10 +50,14 @@ except ImportError:  # pragma: no cover
     fcntl = None
 
 ENGINES = {"kokoro": "samvada.kokoro", "voicevox": "samvada.voicevox"}
-IDLE = 120          # seconds without a sentence before a server exits
+IDLE = 600          # seconds without a sentence before a server may exit, and then only when
+FREE_MB = 3000      # less memory than this is available
+CHECK = 30          # seconds between two looks at the memory once it may
+STALE = 120         # seconds without a sentence before a server of older code exits
+RENEW = 75          # serve()'s answer: grown, start again in this process
 YIELD = 0.15        # seconds a server leaves the model turn free after a sentence: another one that
                     # waits looks every 0.1 s, and a busy server would else always be first
-GROWTH_MB = 768     # growth past the loaded size that makes a server step down (measured:
+GROWTH_MB = 768     # growth past the loaded size that makes a server start afresh (measured:
                     # VOICEVOX's arena levels off ~370 MB above its loaded size)
 START_WAIT = 60     # seconds a client waits for a new server to load
 TIMEOUT = 180       # seconds for one sentence
@@ -91,6 +98,35 @@ def runtime_dir(env: Mapping[str, str] = os.environ) -> Path | None:
 def enabled(env: Mapping[str, str] = os.environ) -> bool:
     return (fcntl is not None and env.get("SAMVADA_WARM", "on").lower() not in ("off", "0", "no")
             and runtime_dir(env) is not None)
+
+
+def available_mb() -> float | None:
+    """The memory programs can still get without pushing others out, or None when it cannot be told. macOS says only how
+    tight it is: from "warning" on it counts as none."""
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    if sys.platform == "darwin":
+        try:
+            r = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=5)
+            return 0.0 if int(r.stdout) >= 2 else float("inf")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return None
+
+
+def may_leave(unused: float, idle: float, free_mb: float, stale: bool) -> bool:
+    """May a server that nobody asked for `unused` seconds exit by itself?"""
+    if stale:
+        return unused >= min(idle, STALE)
+    if unused < idle:
+        return False
+    free = available_mb()
+    return free is not None and free < free_mb
 
 
 def _version() -> str:
@@ -342,7 +378,7 @@ def _read_line(conn: socket.socket) -> bytes:
 
 
 def serve(engine_name: str, model: str, lang: str, sock: Path, idle: float,
-          growth_mb: float) -> int:
+          growth_mb: float, free_mb: float = FREE_MB) -> int:
     import importlib
 
     pidf = sock.with_suffix(".pid")
@@ -355,6 +391,7 @@ def serve(engine_name: str, model: str, lang: str, sock: Path, idle: float,
     os.write(pfd, f"{os.getpid()}\n".encode())
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so `finally` cleans up
 
+    code = _version()
     mod = importlib.import_module(ENGINES[engine_name])
     turn = ModelTurn(os.environ)
     if not turn.take(time.time() + START_WAIT):
@@ -377,11 +414,14 @@ def serve(engine_name: str, model: str, lang: str, sock: Path, idle: float,
     last = freed = started                                # the last sentence; the turn given back
     try:
         while True:
-            srv.settimeout(max(0.01, last + idle - time.time()))
+            rest = last + idle - time.time()
+            srv.settimeout(min(CHECK, max(0.05, rest if rest > 0 else idle)))
             try:
                 conn, _ = srv.accept()
             except socket.timeout:
-                return 0                                  # idle: free the memory
+                if may_leave(time.time() - last, idle, free_mb, _version() != code):
+                    return 0
+                continue
             stop = False
             try:
                 with conn:
@@ -413,7 +453,7 @@ def serve(engine_name: str, model: str, lang: str, sock: Path, idle: float,
                             served += 1
                             resp = {"ok": True}
                             if _rss_mb() > base_mb + growth_mb:
-                                stop, why = True, "grown"  # step down; the next one is fresh
+                                stop, why = True, "grown"  # start afresh, now: the next sentence finds it loaded
                     except Exception as e:  # one bad request must not end the server
                         resp = {"ok": False, "error": f"{type(e).__name__}: {e}"}
                     conn.sendall((json.dumps(resp, ensure_ascii=False) + "\n").encode())
@@ -422,7 +462,7 @@ def serve(engine_name: str, model: str, lang: str, sock: Path, idle: float,
             if stop:
                 print(f"samvada.warm: exit ({why}) after {served} sentences, "
                       f"{_rss_mb():.0f} MB (loaded {base_mb:.0f} MB)", file=sys.stderr)
-                return 0
+                return RENEW if why == "grown" else 0
     finally:
         srv.close()
         try:
@@ -442,7 +482,11 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     idle = float(os.environ.get("SAMVADA_WARM_IDLE", IDLE))
     growth = float(os.environ.get("SAMVADA_WARM_GROWTH_MB", GROWTH_MB))
-    return serve(a.engine, a.model, a.lang, Path(a.socket), idle, growth)
+    free = float(os.environ.get("SAMVADA_WARM_FREE_MB", FREE_MB))
+    code = serve(a.engine, a.model, a.lang, Path(a.socket), idle, growth, free)
+    if code == RENEW:  # the same program from its beginning: the memory is new, its lock and socket are taken again
+        os.execv(sys.executable, sys.orig_argv)
+    return code
 
 
 if __name__ == "__main__":

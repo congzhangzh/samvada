@@ -21,6 +21,7 @@ def folder(monkeypatch, tmp_path):
         '[project]\nname = "samvada"\ndependencies = ["pytest>=8", "no_such-package>=3,<4"]\n', encoding="utf-8")
     monkeypatch.setattr(samvada, "__version__", "0.1.0")
     monkeypatch.setattr(source, "PACKAGE", package)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))  # never a repo (and its tags) the temp folder lies in
     return tmp_path / "samvada"
 
 

@@ -88,7 +88,8 @@ env        SAMVADA=on|off  force playing or silence for one call
            SAMVADA_VOICE_MAP=<file>  a whole other voice map, in place of the defaults and yours
            SAMVADA_WAIT=1  speak waits until its message is heard
            SAMVADA_PROFILE=<name>  the profile for one call; SAMVADA_WARM=off  no warm engines;
-           SAMVADA_WARM_IDLE=<s>  how long a warm engine waits for a sentence (120)
+           SAMVADA_WARM_IDLE=<s>, SAMVADA_WARM_FREE_MB=<MB>  a warm engine stays loaded; it leaves only when nobody
+                                  spoke for so long (600) and less memory than this is available (3000)
            HF_ENDPOINT, HF_TOKEN  a Hugging Face mirror; a token against rate limits (optional)
            SAMVADA_DOWNLOAD=urls  voices add prints the URLs and downloads nothing (auto: download)
 exit       0 played, or silent by decision; 1 a language failed; 2 bad usage
@@ -313,8 +314,8 @@ def run(argv: list[str]) -> int:
                   f"served {s_['served']}  loaded in {s_['loaded_s']} s  {s_.get('mb', '?')} MB  "
                   f"{s_['model']}")
         if not found:
-            print("no warm engine running (each starts with its first sentence, and exits "
-                  f"after {os.environ.get('SAMVADA_WARM_IDLE', warm.IDLE)} s idle)")
+            print("no warm engine running (each starts with its first sentence and stays; it leaves only after "
+                  f"{os.environ.get('SAMVADA_WARM_IDLE', warm.IDLE)} s without one, when memory is short)")
         return 0
     if cmd == "doctor":
         from . import doctor

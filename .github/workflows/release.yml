@@ -137,20 +137,48 @@ jobs:
           samvada voices add en zh ja fr --engine never
           samvada voices verify en zh ja fr
 
-  bundle:
+  # Which systems get a bundle. A dry run: all of them. A tag: only those whose bundle the dry run of this same commit
+  # built, for these were looked into before the tag (what a file records about its maker must not go public unseen).
+  # Linux x86_64 is a must; every other system is optional.
+  systems:
     needs: test
     if: ${{ !inputs.publish-voices }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      include: ${{ steps.pick.outputs.include }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # windows-arm64, native: piper-tts, pyopenjtalk-plus and sudachipy compiled there (build_wheels.py)
+          ALL: >-
+            [{"os": "ubuntu-24.04", "plat": "linux-x86_64", "test": "--test"},
+             {"os": "ubuntu-24.04-arm", "plat": "linux-arm64", "test": "--test"},
+             {"os": "macos-15", "plat": "macos-arm64", "test": "--test-local"},
+             {"os": "windows-2025", "plat": "windows-x86_64", "test": "--test-local"},
+             {"os": "windows-11-arm", "plat": "windows-arm64", "test": "--test-local", "wheels": true,
+              "python": "cpython-3.12-windows-aarch64-none"}]
+        run: |
+          have='["linux-x86_64","linux-arm64","macos-arm64","windows-x86_64","windows-arm64"]'
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch" \
+              --jq '.workflow_runs[0].id // empty')
+            [ -n "$run" ]
+            have=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" \
+              --jq '.artifacts[].name | select(startswith("bundle-")) | ltrimstr("bundle-")' | jq -Rsc 'split("\n") - [""]')
+          fi
+          jq -e 'index("linux-x86_64") != null' <<< "$have"
+          echo "include=$(jq -c --argjson have "$have" 'map(select(.plat as $p | $have | index($p)))' <<< "$ALL")" |
+            tee -a "$GITHUB_OUTPUT"
+
+  bundle:
+    needs: systems
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-24.04, plat: linux-x86_64, test: --test }
-          - { os: ubuntu-24.04-arm, plat: linux-arm64, test: --test }
-          - { os: macos-15, plat: macos-arm64, test: --test-local }
-          - { os: windows-2025, plat: windows-x86_64, test: --test-local }
-          # native: piper-tts, pyopenjtalk-plus and sudachipy compiled here (build_wheels.py)
-          - { os: windows-11-arm, plat: windows-arm64, test: --test-local, wheels: true,
-              python: cpython-3.12-windows-aarch64-none }
+        include: ${{ fromJSON(needs.systems.outputs.include) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -259,16 +287,17 @@ jobs:
       id-token: write # Trusted Publishing: no token is stored anywhere
       actions: read   # this run's jobs
     steps:
-      # A Mac GitHub never gave (it cancels the job after 15 minutes, before its first step) holds back neither PyPI
-      # nor the release; "Re-run failed jobs" adds its bundle later. A Mac job that started and failed stops everything.
-      - name: Every job passed, or only a Mac never came
+      # A machine GitHub never gave (the job is cancelled before its first step) holds back neither PyPI nor the release,
+      # except Linux x86_64's; "Re-run failed jobs" adds its bundle later. A job that started and failed stops everything.
+      - name: Every job passed, or only an optional machine never came
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
-            .jobs[] | select(.name | test("^(test|build|voices|install|bundle|github-voices)")) |
+            .jobs[] | select(.name | test("^(test|build|voices|install|systems|bundle|github-voices)")) |
             (if .conclusion == "success" then "ok"
-             elif .conclusion == "cancelled" and (.steps | length) == 0 and (.name | test("\\(macos-")) then "no-mac"
+             elif .conclusion == "cancelled" and (.steps | length) == 0 and (.name | test("^bundle \\(")) and
+               (.name | test("linux-x86_64") | not) then "no-machine"
              elif .conclusion == "skipped" and .name == "github-voices" then "not-run"
              else "FAILED" end) + "\t" + .name' | tee jobs.txt
           grep -q "^ok" jobs.txt
@@ -331,9 +360,13 @@ jobs:
           unzip -p "dist/samvada-$VERSION-py3-none-any.whl" samvada/CHANGES.md |
             awk -v v="## $VERSION" '/^## / {on = ($0 == v); next} on' > notes.md
           grep -q '^- ' notes.md
-          for p in linux-x86_64 linux-arm64 windows-x86_64 windows-arm64; do ls "dist/samvada-$VERSION-$p".*; done
-          if ! ls "dist/samvada-$VERSION-macos-arm64".*; then
-            printf '> **Not in this release yet:** the macOS bundle. GitHub had no free Mac to build it. On a Mac, use `uv tool install samvada`.\n\n' |
+          ls "dist/samvada-$VERSION-linux-x86_64".*
+          missing=
+          for p in linux-arm64 macos-arm64 windows-x86_64 windows-arm64; do
+            ls "dist/samvada-$VERSION-$p".* || missing="$missing${missing:+, }$p"
+          done
+          if [ -n "$missing" ]; then
+            printf '> **Not in this release yet:** the bundle for %s. GitHub had no free machine to build it. There, use `uv tool install samvada`.\n\n' "$missing" |
               cat - notes.md > n && mv n notes.md
           fi
           cat >> notes.md <<EOF
@@ -347,8 +380,8 @@ jobs:
           Standalone bundles: their own Python, both engines and the English, Chinese, Japanese
           and French voices; no network needed. Unpack, then run bin/samvada setup (Windows:
           bin\\samvada.cmd setup): it puts the bundle on PATH for your agent (--no-path: not).
-          linux-x86_64, linux-arm64, macos-arm64 (macOS 14+), windows-x86_64, windows-arm64
-          (native). VOICES.md inside lists each voice's
+          Made for linux-x86_64, linux-arm64, macos-arm64 (macOS 14+), windows-x86_64 and
+          windows-arm64 (native). VOICES.md inside lists each voice's
           source; each voice keeps its own license.
           EOF
           # a re-run that brings the Mac's bundle finds the release there already

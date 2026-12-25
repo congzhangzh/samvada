@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+## 20261225.3
+
+- **The voices stay loaded**: a shared engine leaves the memory by itself only when nobody spoke for 10 minutes and the
+  computer is short of memory (less than 3 GB available); before, it left after 2 minutes, whatever the memory.
+  `SAMVADA_WARM_IDLE` and `SAMVADA_WARM_FREE_MB` change the two numbers, `samvada engines stop` unloads them now.
+- An engine that has grown too big loads itself afresh right after a sentence, so the next one does not wait for it.
+
 ## 20261225.1
 
 - **A source folder says which Samvada it is**: `samvada version`, `doctor` and `update` show the release it holds and
