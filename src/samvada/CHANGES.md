@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+## 20261225.1
+
+- **A source folder says which Samvada it is**: `samvada version`, `doctor` and `update` show the release it holds and
+  its commit, such as `20261224.5+dev.cbcc52b`, newer than that release, not `0.1.0`. `doctor` names a package the source
+  needs since the install was made, and `update` no longer asks for a pull when the source holds the newest release.
+- **A release carries the commit it was made from**: `samvada --version` and `doctor` show it. A source folder is
+  compared with a release by history: it is newer when the release's commit is one of its ancestors.
+- **Newer parts for the Kokoro engine** (pypinyin 0.56 and others); the voices sound the same. `samvada voices add en`
+  brings them to an engine you have.
+
 ## 20261224.5
 
 - **Many sessions that speak at once no longer fill the memory**: only one voice model is loaded at a time. A call that

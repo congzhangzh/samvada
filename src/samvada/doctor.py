@@ -12,7 +12,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from . import engines, loads, paths, player
+from . import engines, loads, paths, player, source
 from .state import State
 
 OK, BAD, NOTE = "✓", "✗", "·"
@@ -50,6 +50,11 @@ def _load_problems(v: engines.Voice, home: Path | None, env: Mapping[str, str],
 
 def run(state: State, env: Mapping[str, str] = os.environ, out=print) -> int:
     status = 0
+    out("samvada")
+    out(f"  {OK} {source.describe()}")
+    if lacks := source.missing():
+        out(f"  {NOTE} {', '.join(lacks)} not installed: the source folder needs it since this install was made:"
+            f" {source.reinstall()}")
     out("config")
     for name, f in engines.layers(env):
         out(f"  {OK} {name:<8} {f if f else 'samvada voices.toml (the defaults)'}")

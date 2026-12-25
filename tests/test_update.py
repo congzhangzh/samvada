@@ -372,6 +372,8 @@ def test_installed_another_way_is_never_overwritten(tmp_path, tool, monkeypatch,
     says("bundle", U.RELEASES)
     monkeypatch.setattr(paths, "bundle_root", lambda: None)
     monkeypatch.setattr(samvada, "__version__", "0.1.0")
+    from samvada import source
+    monkeypatch.setattr(source, "holds", lambda v: False)  # a source folder behind that release
     says("source", "git pull")
     assert U.command(["--check"], tmp_path) == 0 and U.waiting(tmp_path) == ""
 

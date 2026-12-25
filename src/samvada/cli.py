@@ -78,7 +78,7 @@ usage: samvada speak [--wait] [--save DIR] <lang> "<text>" [<lang> "<text>" ...]
        samvada update --auto-check on|off
                                        off by default; on: once a day, at a terminal only
        samvada hook prompt|stop        run by the agent's hooks (JSON on stdin)
-       samvada version
+       samvada version | --version      --version: with the commit it was made from
 
 --session  the setting holds for this session only (Claude Code session, pys window or tty)
 env        SAMVADA=on|off  force playing or silence for one call
@@ -274,8 +274,11 @@ def run(argv: list[str]) -> int:
     if cmd in ("-h", "--help", "help"):
         print(USAGE)
         return 0
-    if cmd == "version":
-        print(f"samvada {__version__}")
+    if cmd in ("version", "--version"):
+        from . import source
+        # `version` of a release stays these two words: `samvada update` of the releases already out checks a new one by them
+        plain = cmd == "version" and source.root() is None
+        print(f"samvada {__version__ if plain else source.describe()}")
         return 0
     if cmd == "setup":
         from .agents import setup

@@ -362,12 +362,16 @@ def command(args: list[str], state: Path, run=_to_its_end, env: Mapping[str, str
             print(f"installed: {have}; back to: {want}")
         else:
             new = look(state)
-            print(f"installed: {have}" + (" (a source folder)" if here["kind"] == "source" else ""))
+            from . import source
+            print(f"installed: {source.describe()}")
             if not new:
                 print("this is the newest release")
                 return 0
             print(f"{'newest release' if here['kind'] == 'source' else 'newer'}: {new['version']}"
                   + "".join(f"\n  - {x}" for x in new["notes"]) + f"\n  {RELEASES}/tag/v{new['version']}")
+            if here["kind"] == "source" and source.holds(new["version"]):
+                print("the source folder holds that release already: nothing to update")
+                return 0
             if "--check" in args:
                 return 10 if order(have) else 0
         if here["kind"] != "uv":
