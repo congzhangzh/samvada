@@ -73,6 +73,8 @@ samvada --session mute              # the same, for this terminal session only; 
                                     #   stops the sentence being spoken now
 samvada online fallback             # allow edge-tts for a language that fails offline
                                     #   (needs: pip install 'samvada[online]')
+samvada output relay                # over ssh: the terminal you sit at speaks, not this computer (see below);
+                                    #   samvada output inline: this computer again (the default)
 samvada presence phone              # a chat bridge says: the owner just wrote from the phone
 samvada voices pick                 # choose each language's voice: a screen in the terminal,
                                     #   ←→ between languages, space listens, Enter chooses
@@ -94,6 +96,24 @@ bin/samvada setup                   # from a standalone bundle: also puts it on 
 ```
 
 Exit codes: `0` played, or silent by decision; `1` a language failed; `2` bad usage.
+
+## Relay: the voice where you sit
+
+Your agent runs on a server and you sit somewhere else. With `samvada output relay` there, Samvada plays nothing: it prints
+each text to your terminal as a hidden message, which ssh carries like any output. A terminal that understands it hands the
+text to the Samvada on your own computer. **No released terminal does this yet**; others ignore the message.
+
+    ESC ] 729 ; l=en:i=a1:r=1 ; <the text, UTF-8 in base64> ESC \
+
+`l` the language, `i` an id, `r=1` "please answer", `m=1` "more pieces with this id follow" (a piece is under 640 bytes, a text
+at most 2048). The answer is `ESC ] 729 ; a=r:i=a1:s=<word> ESC \`. Unknown marks are ignored; the format may still change.
+
+**For a terminal:** take the message out of the stream before the screen reads it, only from windows or hosts the user allowed
+(any file can print one), then run `samvada take <language>` with the text on stdin, never through a shell. It prints the word
+for the answer at once and speaks in the background: `ok`, `mute`, `lang` (no such voice), `full` or `bad`; `samvada take
+--ask [<language>]` only asks. A text taken is spoken there and never sent on.
+
+When nobody spoke, Samvada says so and why; it never changes the mode by itself. Not from Windows yet: there it only takes.
 
 ## Voice packs
 

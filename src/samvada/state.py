@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ONLINE_MODES = ("off", "fallback", "always")
+OUTPUTS = ("inline", "relay")
 
 
 def session_key(env: Mapping[str, str] = os.environ) -> str | None:
@@ -176,6 +177,22 @@ class State:
             if value in ONLINE_MODES:
                 return Setting(value, scope)
         return Setting("off", "default")
+
+    # -- output mode -------------------------------------------------------------------
+    def set_output(self, session: bool, mode: str) -> None:
+        if mode not in OUTPUTS:
+            raise ValueError(f"unknown output {mode} (one of: {', '.join(OUTPUTS)})")
+        _write(self.scope_dir(session) / "output", mode + "\n")
+
+    def output(self, env: Mapping[str, str] = os.environ) -> Setting:
+        """Who makes the sound: this computer (inline), or the terminal at the user's end (relay)."""
+        if env.get("SAMVADA_OUTPUT") in OUTPUTS:
+            return Setting(env["SAMVADA_OUTPUT"], "env")
+        for scope, d in self._dirs():
+            value = (_read(d / "output") or "").strip()
+            if value in OUTPUTS:
+                return Setting(value, scope)
+        return Setting("inline", "default")
 
     # -- presence marks ----------------------------------------------------------------
     def mark_phone(self) -> None:

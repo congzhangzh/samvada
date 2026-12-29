@@ -59,7 +59,9 @@ class Env:
         for d in (self.bin, self.voices, self.state):
             d.mkdir()
         for name, body in (("piper", FAKE_PIPER), ("piper-plus", FAKE_PIPER),
-                           ("edge-tts", FAKE_EDGE), ("paplay", FAKE_PLAY), ("gdbus", FAKE_GDBUS)):
+                           ("edge-tts", FAKE_EDGE), ("paplay", FAKE_PLAY), ("gdbus", FAKE_GDBUS),
+                           # relay looks for a parent's terminal with ps: never the real one the tests run in
+                           ("ps", "#!/bin/sh\n")):
             p = self.bin / name
             p.write_text(body, encoding="utf-8")
             p.chmod(0o755)

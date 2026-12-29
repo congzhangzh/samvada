@@ -46,6 +46,7 @@ samvada speak en "<text>" zh "<text>" ja "<text>" fr "<text>"   # every language
 | "which languages are on?", "list the languages" | `samvada lang --list` (`-l`): every language, on or off, where that was set, its voice pack |
 | "online mode", "use edge tts" | `samvada online always`; "safe mode", "offline mode" → `samvada online off` |
 | "allow online when a voice fails" | `samvada online fallback` |
+| "relay mode", "speak on my own computer" | `samvada output relay` (`samvada --session output relay`: only here); "inline mode", "speak on this computer" → `samvada output inline` |
 | "call me Alex", "don't call me anything" | `samvada setup --call "Alex"`; `samvada setup --no-call` (it keeps the other settings). A name in their own rules wins over it |
 
 The older form `samvada lang on|off <lang>... | reset` still works (scripts and other sessions
@@ -64,6 +65,16 @@ the voice may play to an empty room. Say so once, or run `samvada mute "on anoth
 `samvada status` says where the voice goes now and why, which languages are on, the online
 mode, and the session key (the Claude Code session id, kept across a resume; else the pys
 window; else the tty; or `$SAMVADA_SESSION`).
+
+## Relay mode: the owner sits at another computer
+
+`samvada output relay` sends the text to the owner's terminal, through ssh, and the computer there speaks it; nothing
+is played here. Only the owner switches it. You call `samvada speak` as always. It prints what became of it:
+
+- `relayed en zh`: accepted there. `not confirmed`: sent, but an agent can't read the terminal's answer; that is normal.
+- `...; nobody spoke`: the reason stands before it (not allowed, muted there, no answer). Tell the owner once, in one line;
+  never switch the mode yourself, never retry. In pys the owner allows a window with `pys voice allow`.
+- One text is at most 2048 bytes (about 680 Chinese characters); a longer one is refused: use two.
 
 ## Online voices
 

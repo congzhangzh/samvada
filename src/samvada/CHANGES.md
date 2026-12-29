@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+## 20261229.1
+
+- **Relay mode: the voice comes out where you sit**, not on the server your agent runs on. `samvada output relay` sends
+  each text to your terminal as a small hidden message, through ssh; `samvada output inline` (the default) speaks on this
+  computer, as before. It never changes by itself, `samvada status` names it, and when nobody spoke Samvada says so.
+  The terminal must understand the message, and no released one does yet: this is Samvada's half of it.
+- **`samvada take`: for terminals that want to speak.** It takes a text on stdin, answers with one word (`ok`, `mute`,
+  `lang`, `full`, `bad`) and speaks it on this computer, in turn, with your mute, languages and voices.
+
 ## 20261225.3
 
 - **The voices stay loaded**: a shared engine leaves the memory by itself only when nobody spoke for 10 minutes and the

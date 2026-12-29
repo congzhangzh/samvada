@@ -10,9 +10,9 @@ import zipfile
 from pathlib import Path
 
 from . import __version__, engines, packs, paths, pys, voicepack, voicepkg
-from .presence import where
+from .presence import Decision, where
 from .speak import say, speak
-from .state import ONLINE_MODES, State, session_key
+from .state import ONLINE_MODES, OUTPUTS, State, session_key
 
 USAGE = """\
 usage: samvada speak [--wait] [--save DIR] <lang> "<text>" [<lang> "<text>" ...]
@@ -27,6 +27,11 @@ usage: samvada speak [--wait] [--save DIR] <lang> "<text>" [<lang> "<text>" ...]
                                        language, on or off, where that was set, its voice pack
        samvada [--session] lang [on|off <lang>... | reset]   the older form, kept
        samvada [--session] online [off|fallback|always]     default off: local voices only
+       samvada [--session] output [inline|relay]            who makes the sound. inline (default): this
+                                       computer; relay: the terminal you sit at, over ssh, when it
+                                       understands the voice message (nothing is played here)
+       samvada take <lang>             for such a terminal: speak the text on stdin here; prints one
+                                       word: ok mute lang full bad off; take --ask [<lang>]: could it?
        samvada presence [phone]        phone: the owner just wrote from the phone
        samvada voices [list]           the voice packs: installed where, size, engine
        samvada voices add <lang>... [--piper] [--engine auto|always|never] [--urls | --from DIR]
@@ -83,6 +88,7 @@ usage: samvada speak [--wait] [--save DIR] <lang> "<text>" [<lang> "<text>" ...]
 --session  the setting holds for this session only (Claude Code session, pys window or tty)
 env        SAMVADA=on|off  force playing or silence for one call
            SAMVADA_ONLINE=off|fallback|always  the online mode for one call
+           SAMVADA_OUTPUT=inline|relay  who makes the sound, for one call; it wins over the setting
            SAMVADA_DEBUG=1  show engine output;  SAMVADA_SESSION=<key>
            SAMVADA_VOICES=<dir>  SAMVADA_ENGINES=<dir>  the folders of the voices and engines
            SAMVADA_VOICE_MAP=<file>  a whole other voice map, in place of the defaults and yours
@@ -145,6 +151,17 @@ def _phone_marks(state: State) -> list:
     return [state.root / "presence" / "phone", paths.legacy_state_dir() / "remote"]
 
 
+def _where(state: State) -> Decision:
+    """Whether to speak at all. In relay mode this computer's screen says nothing about the listener: only a mute counts
+    here, and the other end decides the rest."""
+    out = state.output()
+    if out.value == "relay" and (os.environ.get("SAMVADA") or os.environ.get("SPEAK")) not in ("on", "off"):
+        if muted := state.muted():
+            return Decision(False, ("muted: " if muted[0] == "global" else "muted for this session: ") + muted[1])
+        return Decision(True, f"relay: the terminal you sit at speaks ({out.where})")
+    return where(state, _phone_marks(state))
+
+
 def _langs_line(state: State, voices: dict) -> str:
     dirs = paths.voices_dirs()
     parts = []
@@ -163,6 +180,7 @@ def _show(state: State, voices: dict, full: bool) -> None:
         if mode.value != "off" and not engines.online_available():
             note = "  (edge-tts is not installed: pip install 'samvada[online]')"
         print(f"online: {mode.value} ({mode.where}){note}")
+        print(f"output: {state.output().value} ({state.output().where})")
         print("voices: " + "  ".join(str(d) for d in paths.voices_dirs()))
         for lang, voice in voices.items():
             print(f"  {lang}: " + " → ".join(engines.order(voice, paths.voices_dirs(),
@@ -288,7 +306,7 @@ def run(argv: list[str]) -> int:
         from .agents import hooks
         if rest not in (["prompt"], ["stop"]):
             raise Usage("usage: samvada hook prompt|stop")
-        return hooks.run(rest[0], state, lambda st: where(st, _phone_marks(st)))
+        return hooks.run(rest[0], state, _where)
     if cmd == "update":
         from . import update
         return update.command(rest, state.root)
@@ -326,13 +344,13 @@ def run(argv: list[str]) -> int:
         state.mute(session, rest[0] if rest else "muted by hand")
         if session:
             pys.muted(env, state.key, True)
-        print(where(state, _phone_marks(state)))
+        print(_where(state))
         return 0
     if cmd == "unmute":
         state.unmute(session)
         if session:
             pys.muted(env, state.key, False)
-        print(where(state, _phone_marks(state)))
+        print(_where(state))
         return 0
     if cmd == "online":
         if rest:
@@ -344,12 +362,20 @@ def run(argv: list[str]) -> int:
         mode = state.online()
         print(f"online: {mode.value} ({mode.where})")
         return 0
+    if cmd == "output":
+        if rest:
+            if len(rest) != 1 or rest[0] not in OUTPUTS:
+                raise Usage(f"usage: samvada [--session] output [{'|'.join(OUTPUTS)}]")
+            state.set_output(session, rest[0])
+        mode = state.output()
+        print(f"output: {mode.value} ({mode.where})")
+        return 0
     if cmd == "presence":
         if rest == ["phone"]:
             state.mark_phone()
         elif rest:
             raise Usage("usage: samvada presence [phone]")
-        print(where(state, _phone_marks(state)))
+        print(_where(state))
         return 0
     try:
         voices = engines.load_voices(env=env)  # after the hooks: a typo in the owner's file
@@ -360,18 +386,28 @@ def run(argv: list[str]) -> int:
         voices = engines.load_voices(env={**env, "SAMVADA_VOICE_MAP": str(engines.package_map_path())})
     # must not break the agent's turn, only the commands that speak or list
     if cmd == "status":
-        print(where(state, _phone_marks(state)))
+        print(_where(state))
         _show(state, voices, full=True)
         from . import update
         if newer := update.waiting(state.root):  # only with the switch on: a file of ours, no network
             print(f"update: {newer} is out (installed: {__version__}): samvada update")
+        return 0
+    if cmd == "take":
+        from . import relay
+        ask = rest[:1] == ["--ask"]
+        if len(rest) != 1 + ask and not (ask and len(rest) == 1):
+            raise Usage("usage: samvada take <lang>   (the text on stdin)\n       samvada take --ask [<lang>]")
+        here = State(state.root, None)  # nobody's session: the terminal's own message, the global settings
+        raw = None if ask else sys.stdin.buffer.read(relay.TEXT_MAX + 1)
+        print(relay.take(rest[-1] if len(rest) > ask else "", raw, state=here, voices=voices,
+                         decision=where(here, _phone_marks(here)), env=env))
         return 0
     if cmd == "lang":
         return _lang(rest, session, state, voices)
     if cmd == "voices":
         return _voices(rest, voices)
     if session:
-        raise Usage("--session goes with mute, unmute, lang, online or profile")
+        raise Usage("--session goes with mute, unmute, lang, online, output or profile")
 
     save, wait = None, False
     if cmd == "speak":
@@ -387,12 +423,15 @@ def run(argv: list[str]) -> int:
     from .agents.hooks import mark_spoke
     mark_spoke(state)  # the agent spoke this turn, whatever is heard (the Stop hook reads it)
     if save is None:  # saving plays nothing, so where the owner is does not matter
-        decision = where(state, _phone_marks(state))
+        decision = _where(state)
         if not decision.on:
             say(f"silent, {decision.why}")
             if (state.muted() or ("",))[0] == "session":  # a new window or pys: say it again
                 pys.muted(env, state.key, True)
             return 0
+        if state.output().value == "relay":
+            from . import relay
+            return relay.send(pairs, state=state, env=env)
     return speak(pairs, state=state, voices=voices, voices_dirs=paths.voices_dirs(env), env=env,
                  save=save, wait=cmd == "speak" and wait)
 
