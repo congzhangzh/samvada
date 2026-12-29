@@ -1,0 +1,27 @@
+# Profile system: the computer's own voices, `say` on macOS and espeak-ng on Linux (system.py). Nothing to download and no
+# model in memory; they sound plainer. `samvada profile use system`, or `samvada term --voice system` for one terminal.
+# No other voice steps in for them. model: "default", or a voice's own name (macOS: `say -v ?`; Linux: `espeak-ng --voices`).
+
+[en]
+engine = "system"
+model = "default"
+online = "en-US-AvaMultilingualNeural"
+license = "the system's own voice: the terms of your operating system"
+
+[zh]
+engine = "system"
+model = "default"
+online = "zh-CN-XiaoxiaoNeural"
+license = "the system's own voice: the terms of your operating system"
+
+[ja]
+engine = "system"
+model = "default"
+online = "ja-JP-NanamiNeural"
+license = "the system's own voice: the terms of your operating system"
+
+[fr]
+engine = "system"
+model = "default"
+online = "fr-FR-DeniseNeural"
+license = "the system's own voice: the terms of your operating system"

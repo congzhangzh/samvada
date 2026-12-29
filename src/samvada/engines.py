@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 
-from . import paths
+from . import paths, system
 from .packs import engine_interpreter, engine_state
 
 TIMEOUT = 180  # seconds for one clip
@@ -43,7 +43,7 @@ class Voice:
 KEYS = ("engine", "model", "online", "env", "license", "license_url", "credit", "style",
         "fallback")
 FALLBACK_KEYS = ("engine", "model", "env", "license", "license_url", "credit", "style")
-ENGINES = ("piper", "piper-plus", "voicevox", "kokoro")
+ENGINES = ("piper", "piper-plus", "voicevox", "kokoro", "system")
 # engines that are a Python package run by a module of Samvada's: (package, runner)
 PY_ENGINES = {"voicevox": ("voicevox_core", "samvada.voicevox"),
               "kokoro": ("kokoro_onnx", "samvada.kokoro")}
@@ -173,6 +173,8 @@ def _missing(t: dict, below: dict, env: Mapping[str, str]) -> str:
     """Why a profile's voice cannot speak here ("" when it can): its model, its engine, or
     the files the engine needs beside the model."""
     model, engine = t["model"], t.get("engine", below.get("engine", "piper"))
+    if engine == "system":
+        return ""  # never replaced in silence: speaking says what is missing
     if not _model_found(model, env):
         return "not installed here"
     where = engine_where(engine, env)
@@ -281,7 +283,7 @@ def load_voices(path: Path | None = None,
 def _fallback(lang: str, fb: dict | None, primary: Voice) -> Voice | None:
     """The language's fallback voice; when it is the very voice the owner made the primary
     (Kokoro as the default), the package's own primary (Piper) takes its place."""
-    if not fb or not fb.get("engine") or not fb.get("model"):
+    if not fb or not fb.get("engine") or not fb.get("model") or primary.engine == "system":
         return None
     model = fb["model"]
     if model.startswith("~"):
@@ -341,6 +343,8 @@ def voice_home(voice: Voice, dirs: list[Path]) -> Path | None:
     A model given as a path is found where it is; the engine still runs in the first voices
     folder that exists (Piper's Chinese phonemizer loads g2pW from its cwd), else beside it.
     """
+    if voice.engine == "system":  # no files of ours: any folder will do
+        return next((d for d in dirs if d.is_dir()), Path(os.sep))
     m = Path(voice.model)
     if m.is_absolute():
         if not m.is_file():
@@ -383,6 +387,9 @@ def _py_engine_cmd(engine: str, env: Mapping[str, str]) -> tuple[list[str], dict
 
 def engine_cmd(engine: str, env: Mapping[str, str] = os.environ) -> tuple[list[str], dict] | None:
     """How to start an engine, and the environment it adds; None when it is not installed."""
+    if engine == "system":
+        exe = system.program(env)
+        return ([exe], {}) if exe else None
     if engine in PY_ENGINES:
         return _py_engine_cmd(engine, env)
     d = paths.engines_dir(env) / engine
@@ -397,6 +404,8 @@ def engine_where(engine: str, env: Mapping[str, str] = os.environ) -> str:
     """Where the engine comes from: samvada (its engines folder), stale (there, but made for
     older pins: it runs; `voices add` refreshes it), broken (there, made for another Python:
     it cannot run), python (this Python's own packages), PATH, or missing."""
+    if engine == "system":
+        return "PATH" if system.program(env) else "missing"
     state = engine_state(paths.engines_dir(env) / engine)
     if state in ("stale", "broken"):
         return state
@@ -410,6 +419,8 @@ def engine_where(engine: str, env: Mapping[str, str] = os.environ) -> str:
 def refresh_cmd(engine: str, lang: str) -> str:
     """The command that (re)installs this language's engine. `voices add` brings Kokoro where it
     speaks the language; Piper there needs --piper."""
+    if engine == "system":
+        return system.missing()
     if engine == "piper" and lang in _read(builtin_profiles()["kokoro"]):
         return f"samvada voices add {lang} --piper"
     return f"samvada voices add {lang}"
@@ -454,7 +465,9 @@ def offline(voice: Voice, text: str, out: Path, home: Path, debug: bool = False,
               f" {refresh_cmd(voice.engine, voice.lang)} installs it again", file=sys.stderr)
         return False
     if found is None:
-        if debug:
+        if voice.engine == "system":
+            print(f"samvada: no system voice here: {system.missing()}", file=sys.stderr)
+        elif debug:
             print(f"samvada: {voice.engine} is not installed ({refresh_cmd(voice.engine, voice.lang)})",
                   file=sys.stderr)
         return False
@@ -479,6 +492,11 @@ def offline(voice: Voice, text: str, out: Path, home: Path, debug: bool = False,
         model = voice.model if Path(voice.model).is_absolute() else str(home / voice.model)
         cmd, stdin = base + ["--model", model, "--voice", voice.style, "--lang", voice.lang,
                              "--out", str(out)], text
+    elif voice.engine == "system":
+        cmd, stdin = system.command(base[0], voice.lang, voice.model, out), system.plain(text) + "\n"
+        if cmd is None:
+            print(f"samvada: this system has no voice for {voice.lang}", file=sys.stderr)
+            return False
     else:
         return False
     if voice.engine in PY_ENGINES:  # a warm engine first: the model stays loaded between clips

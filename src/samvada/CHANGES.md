@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+## 20261229.2
+
+- **`samvada term ssh myserver`: any terminal speaks now.** It runs ssh (or any command) as usual and has this computer
+  say what the server's Samvada relays (`samvada output relay` there). Your mute, languages and voices count; the message
+  itself never shows. macOS and Linux; not on Windows yet.
+- **The computer's own voice**: `samvada term --voice system`, or `samvada profile use system` for everything. Nothing to
+  download and no model in memory; it sounds plainer. macOS as it is; Linux with `espeak-ng` installed. You choose it:
+  Samvada never switches to it or away from it by itself.
+- For programs that have the bytes themselves: `samvada.term.Filter` and `Listener`.
+
 ## 20261229.1
 
 - **Relay mode: the voice comes out where you sit**, not on the server your agent runs on. `samvada output relay` sends

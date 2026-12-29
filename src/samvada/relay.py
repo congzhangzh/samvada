@@ -246,6 +246,8 @@ def _can(lang: str, state: State, voices: dict, env: Mapping[str, str]) -> bool:
     if lang not in voices or state.lang(lang).value == "off":
         return False
     voice, dirs = voices[lang], paths.voices_dirs(env)
+    if voice.engine == "system" and state.online(env).value == "off":
+        return engines.usable_home(voice, dirs, env) is not None
     if state.online(env).value != "off" or engines.has_pack(voice, dirs) or engines.usable_home(voice.fallback, dirs, env):
         return True
     try:

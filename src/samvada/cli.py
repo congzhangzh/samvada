@@ -30,7 +30,11 @@ usage: samvada speak [--wait] [--save DIR] <lang> "<text>" [<lang> "<text>" ...]
        samvada [--session] output [inline|relay]            who makes the sound. inline (default): this
                                        computer; relay: the terminal you sit at, over ssh, when it
                                        understands the voice message (nothing is played here)
-       samvada take <lang>             for such a terminal: speak the text on stdin here; prints one
+       samvada term [--voice samvada|system] [--log FILE] <command>...
+                                       makes any terminal understand it: samvada term ssh myserver runs
+                                       ssh and speaks here what the server's Samvada relays; system: the
+                                       computer's own voice (macOS; Linux with espeak-ng), no download
+       samvada take <lang>             for terminals that do it themselves: speak the text on stdin; prints one
                                        word: ok mute lang full bad off; take --ask [<lang>]: could it?
        samvada presence [phone]        phone: the owner just wrote from the phone
        samvada voices [list]           the voice packs: installed where, size, engine
@@ -68,7 +72,8 @@ usage: samvada speak [--wait] [--save DIR] <lang> "<text>" [<lang> "<text>" ...]
        samvada [--session] profile [use <name> | reset | list]
                                        voice profiles: kokoro (the default: Kokoro for en, zh,
                                        fr where installed, Piper its fallback), balanced
-                                       (Piper first, Kokoro the fallback of en, zh) and yours
+                                       (Piper first, Kokoro the fallback of en, zh), system (the
+                                       computer's own voices, nothing to download) and yours
                                        (any name, in ~/.config/samvada/profiles/<name>.toml)
        samvada engines [stop]          the warm engines running (Kokoro, VOICEVOX keep their
                                        model loaded between sentences); stop: stop them all
@@ -307,6 +312,9 @@ def run(argv: list[str]) -> int:
         if rest not in (["prompt"], ["stop"]):
             raise Usage("usage: samvada hook prompt|stop")
         return hooks.run(rest[0], state, _where)
+    if cmd == "term":
+        from . import term
+        return term.main(rest)
     if cmd == "update":
         from . import update
         return update.command(rest, state.root)
@@ -795,7 +803,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
         code = run(argv)
-        if argv[:1] not in (["update"], ["hook"], ["status"]):
+        if argv[:1] not in (["update"], ["hook"], ["status"], ["take"], ["term"]):
             _after()
         return code
     except Usage as e:
