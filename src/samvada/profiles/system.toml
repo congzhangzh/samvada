@@ -1,6 +1,7 @@
-# Profile system: the computer's own voices, `say` on macOS and espeak-ng on Linux (system.py). Nothing to download and no
+# Profile system: the computer's own voices, `say` on macOS, espeak-ng on Linux, the speech voices of Windows (system.py). Nothing to download and no
 # model in memory; they sound plainer. `samvada profile use system`, or `samvada term --voice system` for one terminal.
-# No other voice steps in for them. model: "default", or a voice's own name (macOS: `say -v ?`; Linux: `espeak-ng --voices`).
+# No other voice steps in for them. model: "default", or a voice's own name (macOS: `say -v ?`; Linux: `espeak-ng --voices`; Windows: as in its
+# Speech settings, "Microsoft Zira Desktop").
 
 [en]
 engine = "system"

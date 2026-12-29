@@ -76,7 +76,7 @@ samvada online fallback             # allow edge-tts for a language that fails o
 samvada output relay                # over ssh: the terminal you sit at speaks, not this computer (see below);
                                     #   samvada output inline: this computer again (the default)
 samvada term ssh myserver           # on the computer you sit at: ssh as usual, and it speaks what the server relays
-samvada profile use system          # the computer's own voices (macOS; Linux with espeak-ng): no download
+samvada profile use system          # the computer's own voices (macOS, Windows; Linux with espeak-ng): no download
 samvada presence phone              # a chat bridge says: the owner just wrote from the phone
 samvada voices pick                 # choose each language's voice: a screen in the terminal,
                                     #   ←→ between languages, space listens, Enter chooses
@@ -105,11 +105,12 @@ Your agent runs on a server and you sit somewhere else. With `samvada output rel
 each text to your terminal as a hidden message, which ssh carries like any output. On your own computer, connect with
 
     samvada term ssh myserver                    # your Samvada voices
-    samvada term --voice system ssh myserver     # the computer's own voice (macOS `say`; Linux with espeak-ng)
+    samvada term --voice system ssh myserver     # the computer's own voice (macOS, Windows; Linux with espeak-ng)
 
 in the terminal you like: it runs ssh as usual, takes the messages out and speaks them, with this computer's mute, languages
 and voices. Running it is your permission: anything that server prints can then speak a sentence, never run a command, so
-use it for servers you trust. `samvada mute` in another window stops it. macOS and Linux; not on Windows yet.
+use it for servers you trust. `samvada mute` in another window stops it. macOS, Linux, and Windows 10
+and later (`samvada term ssh myserver` in Windows Terminal; Windows' own voices exist for the languages installed there).
 
 A terminal can do the same by itself (none does yet; others ignore the message). The message:
 

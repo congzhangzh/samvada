@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+## 20261229.3
+
+- **`samvada term ssh myserver` on Windows** (10 and later, x64 and ARM64): the same command, in Windows Terminal or any
+  console. Tested on Windows 11, Server 2022 and Server 2025; on Windows 10 not yet.
+- **The system voice on Windows**: `samvada term --voice system`, `samvada profile use system`. Windows has voices only for
+  the languages installed there; for the others Samvada says so, and how to add one.
+
 ## 20261229.2
 
 - **`samvada term ssh myserver`: any terminal speaks now.** It runs ssh (or any command) as usual and has this computer

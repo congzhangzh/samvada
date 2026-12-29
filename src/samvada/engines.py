@@ -493,9 +493,11 @@ def offline(voice: Voice, text: str, out: Path, home: Path, debug: bool = False,
         cmd, stdin = base + ["--model", model, "--voice", voice.style, "--lang", voice.lang,
                              "--out", str(out)], text
     elif voice.engine == "system":
-        cmd, stdin = system.command(base[0], voice.lang, voice.model, out), system.plain(text) + "\n"
+        cmd = system.command(base[0], voice.lang, voice.model, out) if system.speaks(voice.lang, voice.model) else None
+        stdin = system.plain(text) + "\n"
         if cmd is None:
-            print(f"samvada: this system has no voice for {voice.lang}", file=sys.stderr)
+            hint = f": {system.missing()}" if sys.platform == "win32" else ""
+            print(f"samvada: this system has no voice for {voice.lang}{hint}", file=sys.stderr)
             return False
     else:
         return False

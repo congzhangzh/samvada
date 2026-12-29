@@ -33,7 +33,7 @@ usage: samvada speak [--wait] [--save DIR] <lang> "<text>" [<lang> "<text>" ...]
        samvada term [--voice samvada|system] [--log FILE] <command>...
                                        makes any terminal understand it: samvada term ssh myserver runs
                                        ssh and speaks here what the server's Samvada relays; system: the
-                                       computer's own voice (macOS; Linux with espeak-ng), no download
+                                       computer's own voice (Linux: with espeak-ng), no download
        samvada take <lang>             for terminals that do it themselves: speak the text on stdin; prints one
                                        word: ok mute lang full bad off; take --ask [<lang>]: could it?
        samvada presence [phone]        phone: the owner just wrote from the phone

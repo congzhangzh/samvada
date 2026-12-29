@@ -20,6 +20,7 @@ import os
 import queue
 import re
 import select
+import shutil
 import signal
 import sys
 import threading
@@ -169,15 +170,12 @@ def _write(fd: int, data: bytes) -> None:
         data = data[os.write(fd, data):]
 
 
-def run(command: list[str], *, voice: str = "samvada", env: Mapping[str, str] = os.environ,
-        log: Callable[[str], None] = lambda line: None) -> int:
-    """Run a command in a terminal of its own, shown on this one, and speak its voice messages. Its exit code."""
+def _unix(command: list[str], env: Mapping[str, str], speak_env: Mapping[str, str], log: Callable[[str], None]) -> int:
     import fcntl
     import pty
     import termios
     import tty
 
-    speak_env = voice_env(voice, env)
     pid, fd = pty.fork()
     if pid == 0:
         try:
@@ -239,6 +237,82 @@ def run(command: list[str], *, voice: str = "samvada", env: Mapping[str, str] = 
     return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) % 256
 
 
+def typed(data: bytes) -> bytes:
+    """Windows: bytes as key presses (win32 input mode). Its pseudo console drops an answer typed as it is. Each is 16 bytes:
+    Windows before 11 reads 256 at a time and loses a sequence that such a read cuts."""
+    units = data.decode("utf-8").encode("utf-16-le")
+    return b"".join(b"\x1b[0;;%05d;1;;1_" % int.from_bytes(units[i:i + 2], "little") for i in range(0, len(units), 2))
+
+
+def _windows(command: list[str], env: Mapping[str, str], speak_env: Mapping[str, str], log: Callable[[str], None]) -> int:
+    from . import conpty
+
+    screen = conpty.Screen()
+    cols, rows = screen.size() or (80, 25)
+    path = next((v for k, v in env.items() if k.upper() == "PATH"), None)
+    try:
+        child = conpty.Command([shutil.which(command[0], path=path) or command[0], *command[1:]], env, cols, rows)
+    except OSError as e:
+        say(f"{command[0]}: {e.strerror or e}")
+        return 127
+    lock, output, code = threading.Lock(), queue.Queue(), []
+
+    def type_in(data: bytes) -> None:
+        with lock:
+            child.write(data)
+
+    def keys() -> None:
+        try:
+            while data := screen.read():
+                type_in(data)
+            type_in(b"\x04")  # the end of a piped input: Ctrl+D
+        except OSError:  # the command ended
+            pass
+
+    def show() -> None:
+        while data := child.read():
+            output.put(data)
+        output.put(b"")
+
+    def follow_size() -> None:  # Windows sends no signal for it
+        old = (cols, rows)
+        while not code:
+            new = screen.size()
+            if new and new != old:
+                child.resize(*new)
+                old = new
+            time.sleep(0.25)
+
+    flt, listener = Filter(), Listener(lambda data: type_in(typed(data)), speak_env, log)
+    with screen:
+        for f in (keys, show, follow_size):
+            threading.Thread(target=f, daemon=True).start()
+        end = threading.Thread(target=lambda: code.append(child.wait()), daemon=True)
+        end.start()
+        while True:
+            try:
+                data = output.get(timeout=0.05 if flt.waiting() else None)
+            except queue.Empty:
+                screen.write(flt.flush())
+                continue
+            if not data:
+                break
+            shown, pieces = flt.feed(data)
+            screen.write(shown)
+            for piece in pieces:
+                listener.take(piece)
+        screen.write(flt.flush())
+    end.join()
+    listener.close()
+    return code[0]
+
+
+def run(command: list[str], *, voice: str = "samvada", env: Mapping[str, str] = os.environ,
+        log: Callable[[str], None] = lambda line: None) -> int:
+    """Run a command in a terminal of its own, shown on this one, and speak its voice messages. Its exit code."""
+    return (_windows if sys.platform == "win32" else _unix)(command, env, voice_env(voice, env), log)
+
+
 USAGE = """\
 usage: samvada term [--voice samvada|system] [--log FILE] <command> [<argument>...]
        e.g. samvada term ssh myserver      then, on the server: samvada output relay"""
@@ -261,9 +335,6 @@ def main(args: list[str]) -> int:
         args = args[2:]
     if not args:
         say(USAGE)
-        return 2
-    if sys.platform == "win32":
-        say("term: not on Windows yet")
         return 2
     if voice == "system":
         from . import system

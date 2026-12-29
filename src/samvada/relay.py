@@ -27,7 +27,7 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from . import engines, packs, paths, playq
+from . import engines, packs, paths, playq, system
 from .speak import say, speak
 from .state import State
 
@@ -247,7 +247,7 @@ def _can(lang: str, state: State, voices: dict, env: Mapping[str, str]) -> bool:
         return False
     voice, dirs = voices[lang], paths.voices_dirs(env)
     if voice.engine == "system" and state.online(env).value == "off":
-        return engines.usable_home(voice, dirs, env) is not None
+        return engines.usable_home(voice, dirs, env) is not None and system.speaks(lang, voice.model)
     if state.online(env).value != "off" or engines.has_pack(voice, dirs) or engines.usable_home(voice.fallback, dirs, env):
         return True
     try:

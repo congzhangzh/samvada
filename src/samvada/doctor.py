@@ -12,7 +12,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from . import engines, loads, paths, player, source
+from . import engines, loads, paths, player, source, system
 from .state import State
 
 OK, BAD, NOTE = "✓", "✗", "·"
@@ -87,6 +87,8 @@ def run(state: State, env: Mapping[str, str] = os.environ, out=print) -> int:
                             f"samvada voices add {lang} --urls, then --from <folder>)")
         elif v.engine == "piper" and not Path(f"{home / v.model}.json").is_file():
             problems.append(f"{v.model}.json is missing beside the model")
+        elif v.engine == "system" and not system.speaks(lang, v.model):
+            problems.append(f"no voice for {lang}: {system.missing()}")
         elif v.engine == "voicevox":
             from . import voicevox
             vvm = home / v.model
